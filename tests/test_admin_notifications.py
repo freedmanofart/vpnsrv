@@ -6,6 +6,8 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
 from datetime import datetime, timedelta, timezone
 
+from pydantic import SecretStr
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "api"))
@@ -157,6 +159,10 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
                 return client
 
         with (
+            patch.object(
+                notifications.settings, "telegram_proxy_url",
+                SecretStr("tg://proxy?server=proxy.example&port=10445&secret=example-secret"),
+            ),
             patch.object(notifications, "_payment_paid_notification_was_sent", new=AsyncMock(return_value=False)),
             patch.object(notifications, "_payment_card", new=AsyncMock(return_value="admin-card")),
             patch.object(notifications, "_send_telegram_message", new=AsyncMock()),
@@ -169,6 +175,7 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
 
         telegram_text = send_message.await_args.args[1]
         email_text = send_email.await_args.args[2]
+        self.assertEqual(telegram_text, email_text)
         for text in (telegram_text, email_text):
             self.assertEqual(1, text.count("/v1/client/import-apps/"))
             self.assertIn("Выбрать приложение для импорта:", text)
@@ -182,4 +189,7 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
             self.assertNotIn("Подключение приложения", text)
             self.assertNotIn("Из-за блокировок РКН", text)
             self.assertNotIn("Web-кабинет:", text)
+            self.assertIn("Telegram Proxy (MTProto)", text)
+            self.assertIn("Сервер: proxy.example\nПорт: 10445\nСекрет: example-secret", text)
+            self.assertNotIn("tg://proxy?", text)
             self.assertIn("Продлить подписку:", text)

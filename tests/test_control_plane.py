@@ -11,6 +11,7 @@ from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
 import httpx
+from pydantic import SecretStr
 from unittest.mock import AsyncMock, patch
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -1618,12 +1619,23 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             {"name": "Швеция (Hysteria2)", "config": "hysteria2://secret@se.example:443"},
             {"name": "Швеция (TUIC)", "config": "tuic://id:secret@se.example:8444"},
         ]
-        with patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)):
+        with (
+            patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)),
+            patch.object(
+                settings, "telegram_proxy_url",
+                SecretStr("tg://proxy?server=proxy.example&port=10445&secret=example-secret"),
+            ),
+        ):
             response = await self.client.get(f"/v1/client/import-apps/{token}")
 
         self.assertEqual(200, response.status_code, response.text)
         self.assertIn('lang="ru"', response.text)
         self.assertIn("Импорт конфигурации", response.text)
+        self.assertIn("Подключить MTProto в Telegram", response.text)
+        self.assertIn(
+            'href="tg://proxy?server=proxy.example&amp;port=10445&amp;secret=example-secret"',
+            response.text,
+        )
         for scheme in ("incy://import/", "freevpn://import/", "v2raytun://import/"):
             self.assertIn(scheme, response.text)
         self.assertNotIn(f"/v1/client/amnezia-import/{token}", response.text)
@@ -1645,13 +1657,17 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.assertEqual("no-store", response.headers["cache-control"])
         self.assertEqual("no-referrer", response.headers["referrer-policy"])
 
-        with patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)):
+        with (
+            patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)),
+            patch.object(settings, "telegram_proxy_url", SecretStr("")),
+        ):
             android = await self.client.get(
                 f"/v1/client/import-apps/{token}",
                 headers={"user-agent": "Mozilla/5.0 (Linux; Android 14)"},
             )
         self.assertIn("scheme=incy;package=llc.itdev.incy", android.text)
         self.assertIn("scheme=freevpn;package=org.freedomvpn.app", android.text)
+        self.assertNotIn("tg://proxy?", android.text)
 
     async def test_amnezia_download_and_legacy_link(self) -> None:
         async with self.session_factory() as db:
@@ -1679,9 +1695,14 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.assertEqual(f"/v1/client/import-apps/{token}#amnezia", legacy.headers["location"])
 
     async def test_client_import_apps_page_rejects_invalid_token(self) -> None:
-        response = await self.client.get("/v1/client/import-apps/not-a-token")
+        with patch.object(
+            settings, "telegram_proxy_url",
+            SecretStr("tg://proxy?server=proxy.example&port=10445&secret=example-secret"),
+        ):
+            response = await self.client.get("/v1/client/import-apps/not-a-token")
 
         self.assertEqual(404, response.status_code)
+        self.assertNotIn("example-secret", response.text)
 
     async def test_incy_telegram_import_bridge_shows_android_launcher(self) -> None:
         async with self.session_factory() as db:

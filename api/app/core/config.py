@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -36,6 +36,7 @@ class Settings(BaseSettings):
     bot_token: str = ""
     bot_username: str = "vpn142323srv_bot"
     bot_admin_chat_id: int = 0
+    telegram_proxy_url: SecretStr = SecretStr("")
     admin_notification_email: str = "freedmanofart5@gmail.com"
     provider_code_notifications_enabled: bool = False
     provider_code_notification_email: str = ""

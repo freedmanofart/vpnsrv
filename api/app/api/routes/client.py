@@ -53,6 +53,7 @@ from app.services.kit_subscriptions import (
 )
 from app.services.node_health import node_accepts_clients
 from app.services.provider_codes import issue_provider_code
+from app.services.telegram_proxy import configured_telegram_proxy
 from app.services.threexui import ThreeXUIClient, ThreeXUIError
 from app.services.vless import build_vless_url
 from app.services.incy import build_incy_import_link
@@ -1686,6 +1687,9 @@ async def client_import_apps_page(
     profiles = await all_subscription_profiles(db, client, node, node_config)
     if any(is_happ_compatible_profile(profile) for profile in profiles):
         apps = apps[:2] + (("Happ", "Импортировать подписку", links["happ"]),) + apps[2:]
+    proxy = configured_telegram_proxy()
+    if proxy is not None:
+        apps += (("Telegram Proxy", "Подключить MTProto в Telegram", proxy.url),)
     buttons = "".join(
         f'<a class="app-option" href="{html.escape(url, quote=True)}">'
         f'<span><strong>{html.escape(name)}</strong>'

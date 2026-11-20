@@ -29,6 +29,7 @@ from app.services.email import (
     send_subscription_expired,
     send_subscription_expiring,
 )
+from app.services.telegram_proxy import configured_telegram_proxy
 
 
 logger = logging.getLogger(__name__)
@@ -418,6 +419,17 @@ async def notify_payment_paid(db: AsyncSession, payment: Payment) -> None:
                 import_apps_url,
                 "Откройте ссылку на устройстве и выберите приложение.",
             ])
+            proxy = configured_telegram_proxy()
+            if proxy is not None:
+                lines.extend([
+                    "",
+                    "✈️ Telegram Proxy (MTProto)",
+                    f"Сервер: {proxy.server}",
+                    f"Порт: {proxy.port}",
+                    f"Секрет: {proxy.secret}",
+                    "Для подключения нажмите «Telegram Proxy» на странице импорта "
+                    "или введите эти данные в настройках прокси Telegram.",
+                ])
         lines.extend([
             "",
             f"Продлить подписку: {_user_cabinet_url(user, '?checkout=1#payment')}",

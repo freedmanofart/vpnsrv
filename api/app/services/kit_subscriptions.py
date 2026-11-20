@@ -1,12 +1,13 @@
 import re
 from base64 import b64decode
-from urllib.parse import parse_qs, quote, urlsplit
+from urllib.parse import quote, urlsplit
 
 import httpx
 
 from app.db.models.vpn_client import VPNClient
 from app.db.models.vpn_node import VPNNode
 from app.db.models.vpn_node_config import VPNNodeConfig
+from app.services.telegram_proxy import TelegramProxy
 from app.services.threexui import ThreeXUIClient, ThreeXUIError
 
 
@@ -45,22 +46,7 @@ def kit_subscription_uris(body: bytes) -> list[str]:
 def kit_telegram_proxy_uri(body: bytes) -> str | None:
     for line in _subscription_text(body).splitlines():
         candidate = line.strip()
-        try:
-            parsed = urlsplit(candidate)
-            query = parse_qs(parsed.query, strict_parsing=True)
-            port_values = query.get("port", [])
-            port = int(port_values[0]) if len(port_values) == 1 else 0
-        except (TypeError, ValueError):
-            continue
-        if (
-            parsed.scheme.lower() == "tg"
-            and parsed.netloc.lower() == "proxy"
-            and len(query.get("server", [])) == 1
-            and bool(query["server"][0])
-            and 1 <= port <= 65535
-            and len(query.get("secret", [])) == 1
-            and bool(query["secret"][0])
-        ):
+        if TelegramProxy.from_url(candidate):
             return candidate
     return None
 
