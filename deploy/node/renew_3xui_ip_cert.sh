@@ -37,6 +37,7 @@ echo "[3xui-ip-cert] renewing certificate for ${ip_address}"
 renew_required=1
 if command -v openssl >/dev/null 2>&1 && [[ -s "${cert_dir}/fullchain.pem" ]] && \
   [[ -s "${cert_dir}/privkey.pem" ]] && \
+  openssl x509 -in "${cert_dir}/fullchain.pem" -checkip "${ip_address}" -noout >/dev/null 2>&1 && \
   openssl x509 -in "${cert_dir}/fullchain.pem" -checkend "$((3 * 24 * 60 * 60))" -noout >/dev/null 2>&1; then
   renew_required=0
 fi

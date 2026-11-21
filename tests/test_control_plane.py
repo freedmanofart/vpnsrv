@@ -1676,7 +1676,7 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
 
         profiles = [
             {"name": "AmneziaWG", "config": "vpn://encoded", "wireguard_config": "[Interface]\nPrivateKey = awg\n"},
-            {"name": "WireGuard", "config": "wireguard://private@176.108.250.142:51820?address=10.8.1.2/32&publickey=server"},
+            {"name": "WireGuard", "config": "wireguard://private@203.0.113.42:51820?address=10.8.1.2/32&publickey=server"},
         ]
         with patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)):
             awg = await self.client.get(f"/v1/client/amnezia-config/{token}/0")
@@ -1686,7 +1686,7 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.assertIn("PrivateKey = awg", awg.text)
         self.assertIn('filename="amneziawg.conf"', awg.headers["content-disposition"])
         self.assertEqual(200, wg.status_code)
-        self.assertIn("Endpoint = 176.108.250.142:51820", wg.text)
+        self.assertIn("Endpoint = 203.0.113.42:51820", wg.text)
         self.assertIn('filename="wireguard.conf"', wg.headers["content-disposition"])
         self.assertEqual(404, missing.status_code)
 
@@ -1790,19 +1790,19 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             await db.commit()
 
         usa_xhttp = (
-            "vless://uuid@176.108.250.142:443?type=xhttp&security=reality"
+            "vless://uuid@203.0.113.42:443?type=xhttp&security=reality"
             "&sni=us.example.test#US-XHTTP-vpn-1"
         )
         usa_grpc = (
-            "vless://uuid@176.108.250.142:443?type=grpc&security=reality"
+            "vless://uuid@203.0.113.42:443?type=grpc&security=reality"
             "&sni=us-grpc.example.test#US-gRPC-vpn-1"
         )
         finland_reality = (
-            "vless://uuid@176.108.250.142:443?type=tcp&security=reality"
+            "vless://uuid@203.0.113.42:443?type=tcp&security=reality"
             "&sni=fi.example.test#FI-REALITY-vpn-1"
         )
         finland_xhttp = (
-            "vless://uuid@176.108.250.142:443?type=xhttp&security=reality"
+            "vless://uuid@203.0.113.42:443?type=xhttp&security=reality"
             "&sni=fi-xhttp.example.test#FI-XHTTP-vpn-1"
         )
         kit_result = {
@@ -1813,14 +1813,14 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         alternates = [
             {
                 "config": usa_grpc.replace(
-                    "176.108.250.142", "203.0.113.20"
+                    "203.0.113.42", "203.0.113.20"
                 ).replace("US-gRPC-vpn-1", "🇺🇸 США (gRPC)"),
                 "name": "🇺🇸 США (gRPC)",
                 "region": "RU|Россия",
             },
             {
                 "config": finland_xhttp.replace(
-                    "176.108.250.142", "203.0.113.20"
+                    "203.0.113.42", "203.0.113.20"
                 ),
                 "name": "🇫🇮 Финляндия (xHTTP)",
                 "region": "RU|Россия",

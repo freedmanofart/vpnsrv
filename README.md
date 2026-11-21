@@ -80,6 +80,8 @@ THREEXUI_VERIFY_TLS=true
 
 Подробная настройка master и child описана в
 [`docs/3x-ui-master.md`](docs/3x-ui-master.md).
+Перенос RU на `153.51.36.122`, проверки и откат:
+[`docs/ru-node-migration-20261120.md`](docs/ru-node-migration-20261120.md).
 Презентационный обзор MVP с реализованными возможностями:
 [`docs/mvp-presentation.md`](docs/mvp-presentation.md).
 Добавление новой ноды скриптом описано в
@@ -98,7 +100,7 @@ THREEXUI_VERIFY_TLS=true
 
 После запуска публичный лендинг доступен по адресу `http://localhost:8000/`,
 резервный кабинет — на `/cabinet`, административная панель оператора — на
-`https://176.108.250.142/admin` через российскую ноду, а
+`https://153.51.36.122/admin` через российскую ноду, а
 OpenAPI — на `/docs`. В текущей реализации `/docs`, `/redoc` и
 `/openapi.json` публичны; закрывайте их на reverse proxy либо отключайте в
 FastAPI, если схема API не должна публиковаться. Вход в административную панель
@@ -390,7 +392,8 @@ Compose больше не содержит Xray. Для реальной выд�
 ```bash
 python3.13 -m venv .venv
 .venv/bin/pip install -r api/requirements-dev.txt
-.venv/bin/python -m unittest discover -s tests -v
+PYTHONPATH=api DATABASE_URL=sqlite+aiosqlite:// SERVICE_API_TOKEN=test-service-token \
+  .venv/bin/python -m pytest -q
 ```
 
 HTTP-вызовы 3x-ui в тестах подменяются. Lifecycle-тесты используют совместимую

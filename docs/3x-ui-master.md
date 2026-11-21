@@ -53,16 +53,21 @@ path панели никогда не включается в VLESS URI. Пор�
 
 ## Связь главной и дочерней нод
 
-Master подключается к child только по внешнему HTTPS-адресу. Сертификат должен
-быть действителен, его цепочка должна быть доверена master, а DNS-имя —
-совпадать с сертификатом. Приватные адреса нод и оверлейные VPN-сети в текущей
-схеме не используются. Для рабочей ноды задавайте `allowPrivateAddress=false` и
-`tlsVerifyMode=system`.
+Master подключается к дочерним нодам по HTTPS с проверкой сертификата
+(`tlsVerifyMode=verify`). Рабочие адреса управления в главной панели:
+
+| Нода | HTTPS-адрес управления | `allowPrivateAddress` |
+|---|---|---|
+| RU (ID 8) | `153.51.36.122:2053` | `false` |
+| SW (ID 6) | `sw-node2.taile485ac.ts.net:10000` | `true` |
+
+Публичные адреса VPN-профилей настраиваются отдельно в разделе «Хосты».
+Закрытый путь каждой панели и API-токен берутся из её рабочей конфигурации.
 
 Проверка выполняется из master:
 
 ```bash
-curl -vk --max-time 10 https://<child-host>:<panel-port>/<base-path>/panel/api/server/status
+curl -v --max-time 10 https://<child-host>:<panel-port>/<base-path>/panel/api/server/status
 ```
 
 Коды `401`/`403` подтверждают сетевую доступность. `404` обычно означает
@@ -189,11 +194,37 @@ ss -lntp | grep 41026
 порта 3x-ui требует синхронно обновить обе стороны `ExecStart` и `api_address`
 логической ноды.
 
-## SSH-прокси для доступа оператора к панели
+## HTTPS-доступ к панели через RU-ноду
 
-Панель master 3x-ui не должна торчать наружу как публичный HTTP-сервис. Для
-ручной проверки клиентов, inbound и child-нод оператор открывает локальный
-SSH-туннель:
+Операторская панель master 3x-ui доступна через HTTPS relay российской ноды:
+`https://153.51.36.122/<private-3x-ui-base-path>/panel/clients`.
+Вход выполняется логином и паролем 3x-ui. Этот маршрут не меняет сайт,
+веб-кабинет или операторскую админку VPN-сервиса по адресу `/admin`.
+
+RU Nginx принимает HTTPS на общем IP и передаёт запросы панели мастеру через
+Tailscale. На master отдельный `socat` listener привязан к Tailscale IP,
+слушает порт `41027` и принимает соединения только от RU-ноды. Панель 3x-ui
+по-прежнему слушает `127.0.0.1:41026`; публичный интерфейс панели напрямую не
+открывается.
+
+Приватный base path не помещается в Git. Он хранится в root-only Nginx include
+на RU-ноде. При повторном развёртывании задайте `THREEXUI_BASE_PATH`:
+
+```bash
+sudo env THREEXUI_BASE_PATH='<private-3x-ui-base-path>' \
+  ./configure_freedomvpn_ip_cabinet.sh
+```
+
+Tailnet listener на master устанавливается и включается при загрузке:
+
+```bash
+install -o root -g root -m 0644 deploy/systemd/vpn-threexui-tailnet-proxy.service \
+  /etc/systemd/system/vpn-threexui-tailnet-proxy.service
+systemctl daemon-reload
+systemctl enable --now vpn-threexui-tailnet-proxy.service
+```
+
+Резервный SSH-туннель для диагностики:
 
 ```bash
 ssh -L 2222:127.0.0.1:41026 root@freedomvpn
@@ -206,21 +237,7 @@ ssh -L 2222:127.0.0.1:41026 root@freedomvpn
 http://localhost:2222/<private-3x-ui-base-path>/panel/clients
 ```
 
-Как это работает:
-
-1. браузер подключается к `localhost:2222` на вашей машине;
-2. SSH шифрует соединение до сервера `freedomvpn`;
-3. сервер подключается к своему `127.0.0.1:41026`, где слушает 3x-ui;
-4. панель видна только внутри SSH-сессии, без публикации порта в интернет.
-
-Зачем нужен такой proxy:
-
-- закрывает 3x-ui от внешнего сканирования;
-- оставляет web base path панели приватным;
-- не требует отдельного HTTPS/reverse proxy для панели;
-- позволяет открывать master и похожие ноды, которые доступны только через SSH.
-
-Проверка туннеля:
+Проверка резервного туннеля:
 
 ```bash
 curl -I http://localhost:2222/<private-3x-ui-base-path>/panel/clients
@@ -238,8 +255,8 @@ ssh -L 2223:127.0.0.1:41026 root@freedomvpn
 http://localhost:2223/<private-3x-ui-base-path>/panel/clients
 ```
 
-Важно: `localhost:2222` — это адрес на операторской машине, а не на сервере.
-Ссылка работает только пока SSH-команда запущена.
+Важно: `localhost:2222` — это адрес на операторской машине. Туннель работает
+только пока запущена SSH-команда.
 
 После изменения токена или адреса:
 

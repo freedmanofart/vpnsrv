@@ -1,11 +1,12 @@
 import secrets
 import binascii
+import configparser
 import hashlib
 import html
 import json
 import re
 from ipaddress import ip_address
-from base64 import b64decode, b64encode, urlsafe_b64encode
+from base64 import b64decode, b64encode, urlsafe_b64decode, urlsafe_b64encode
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
@@ -115,6 +116,10 @@ _AWG_OPTION_NAMES = {
     "h3": "H3",
     "h4": "H4",
     "i1": "I1",
+    "i2": "I2",
+    "i3": "I3",
+    "i4": "I4",
+    "i5": "I5",
     "header-protection-key": "HeaderProtectionKey",
     "content-padding-addition": "ContentPaddingAddition",
     "rekey-after-time": "RekeyAfterTime",
@@ -328,6 +333,9 @@ def profile_transport_variant(uri: str, link_name: str = "") -> str:
     if scheme == "tuic":
         return "TUIC"
     if scheme in {"amneziawg", "awg", "vpn"}:
+        config = wireguard_config_from_vpn_uri(uri) or ""
+        if re.search(r"(?im)^\s*HeaderProtectionKey\s*=\s*\S+", config):
+            return "AmneziaWG 3.1"
         return "AmneziaWG"
     if scheme == "wireguard":
         return "WireGuard"
@@ -537,6 +545,26 @@ def wireguard_config_from_vpn_uri(uri: str) -> str | None:
         encoded = uri.split("://", 1)[1].split("#", 1)[0]
         return urlsafe_b64decode(encoded + "=" * (-len(encoded) % 4)).decode()
     except (IndexError, UnicodeDecodeError, ValueError):
+        return None
+
+
+def amnezia_config_endpoint(uri: str) -> tuple[str, int] | None:
+    """Read the actual endpoint inside an Amnezia .conf export."""
+    config = wireguard_config_from_vpn_uri(uri)
+    if not config:
+        return None
+    parser = configparser.ConfigParser(interpolation=None)
+    try:
+        parser.read_string(config)
+        endpoint = urlsplit("//" + parser.get("Peer", "Endpoint").strip())
+        port = endpoint.port
+        if (
+            not endpoint.hostname or not port or endpoint.username is not None
+            or endpoint.path or endpoint.query or endpoint.fragment
+        ):
+            return None
+        return endpoint.hostname.lower(), port
+    except (configparser.Error, ValueError):
         return None
 
 
@@ -757,6 +785,11 @@ async def alternate_client_profiles(
                     link_hostname = parsed.hostname
                     link_port = parsed.port
                     transport = parse_qs(parsed.query).get("type", [""])[0].lower()
+                    if parsed.scheme.lower() in {"vpn", "amneziawg", "awg"}:
+                        endpoint = amnezia_config_endpoint(link)
+                        if endpoint is None:
+                            continue
+                        link_hostname, link_port = endpoint
                     if parsed.scheme.lower() == "vmess":
                         try:
                             raw = link.split("://", 1)[1]
@@ -1970,7 +2003,11 @@ async def amnezia_profile_config(
     scheme = urlsplit(uri).scheme.lower()
     if scheme == "vpn":
         config = profile.get("wireguard_config")
-        filename = "amneziawg.conf"
+        filename = (
+            "amneziawg-3.1-ru-sw.conf"
+            if profile_transport_variant(uri) == "AmneziaWG 3.1"
+            else "amneziawg.conf"
+        )
     elif scheme == "wireguard":
         config = wireguard_uri_config(uri)
         filename = "wireguard.conf"

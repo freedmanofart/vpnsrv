@@ -1,10 +1,14 @@
 from types import SimpleNamespace
-from base64 import urlsafe_b64decode
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+import asyncio
+from unittest.mock import AsyncMock, patch
 
 from app.api.routes.client import (
     amnezia_import_key,
+    amnezia_config_endpoint,
     amnezia_profile_allowed,
     alternate_profile_name,
+    alternate_client_profiles,
     deduplicate_profiles,
     incy_profile_allowed,
     localized_profile_name,
@@ -32,7 +36,7 @@ def test_alternate_profile_name_uses_configured_cascade_label():
     name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?security=reality#REALITY",
+        "vless://uuid@203.0.113.42:443?security=reality#REALITY",
         0,
         "Reality",
         443,
@@ -43,7 +47,7 @@ def test_alternate_profile_name_uses_configured_cascade_label():
     poland_name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?security=reality#REALITY-2",
+        "vless://uuid@203.0.113.42:443?security=reality#REALITY-2",
         1,
         "Reality 2",
         443,
@@ -54,7 +58,7 @@ def test_alternate_profile_name_uses_configured_cascade_label():
     xhttp_name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?type=xhttp&security=reality#US-XHTTP-vpn-137",
+        "vless://uuid@203.0.113.42:443?type=xhttp&security=reality#US-XHTTP-vpn-137",
         2,
         "xHTTP",
         443,
@@ -65,7 +69,7 @@ def test_alternate_profile_name_uses_configured_cascade_label():
     grpc_name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?type=grpc&security=reality#US-gRPC-vpn-137",
+        "vless://uuid@203.0.113.42:443?type=grpc&security=reality#US-gRPC-vpn-137",
         3,
         "gRPC",
         443,
@@ -76,7 +80,7 @@ def test_alternate_profile_name_uses_configured_cascade_label():
     finland_name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?security=reality#FI-REALITY-vpn-137",
+        "vless://uuid@203.0.113.42:443?security=reality#FI-REALITY-vpn-137",
         4,
         "Reality",
         443,
@@ -87,7 +91,7 @@ def test_alternate_profile_name_uses_configured_cascade_label():
     switzerland_name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?security=reality#CH-REALITY-vpn-137",
+        "vless://uuid@203.0.113.42:443?security=reality#CH-REALITY-vpn-137",
         5,
         "Reality",
         443,
@@ -105,7 +109,7 @@ def test_configured_country_only_label_keeps_actual_transport():
     name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:443?type=xhttp&security=reality#US-XHTTP-vpn-137",
+        "vless://uuid@203.0.113.42:443?type=xhttp&security=reality#US-XHTTP-vpn-137",
         0,
         "xHTTP",
         443,
@@ -122,7 +126,7 @@ def test_alternate_profile_name_falls_back_to_transport_variant():
     name = alternate_profile_name(
         node,
         config,
-        "vless://uuid@176.108.250.142:23691?security=reality#REALITY-2",
+        "vless://uuid@203.0.113.42:23691?security=reality#REALITY-2",
         0,
         "Reality 2",
         23691,
@@ -133,22 +137,22 @@ def test_alternate_profile_name_falls_back_to_transport_variant():
 
 def test_incy_allows_labeled_ru_cascade_reality_profiles():
     assert incy_profile_allowed(
-        "vless://uuid@176.108.250.142:443?security=reality#REALITY",
+        "vless://uuid@203.0.113.42:443?security=reality#REALITY",
         "RU|Россия",
         "🇺🇸 США (Reality)",
     )
     assert incy_profile_allowed(
-        "vless://uuid@176.108.250.142:443?security=reality#REALITY-2",
+        "vless://uuid@203.0.113.42:443?security=reality#REALITY-2",
         "RU|Россия",
         "🇵🇱 Польша (Reality)",
     )
     assert incy_profile_allowed(
-        "vless://uuid@176.108.250.142:443?type=xhttp&security=reality#US-XHTTP",
+        "vless://uuid@203.0.113.42:443?type=xhttp&security=reality#US-XHTTP",
         "RU|Россия",
         "🇺🇸 США (xHTTP)",
     )
     assert incy_profile_allowed(
-        "vless://uuid@176.108.250.142:443?type=grpc&security=reality#FI-gRPC",
+        "vless://uuid@203.0.113.42:443?type=grpc&security=reality#FI-gRPC",
         "RU|Россия",
         "🇫🇮 Финляндия (gRPC)",
     )
@@ -160,15 +164,15 @@ def test_kit_profile_names_use_country_and_actual_transport():
 
     expected = {
         "US-XHTTP": (
-            "vless://uuid@176.108.250.142:443?type=xhttp&security=reality#US-XHTTP-vpn-140",
+            "vless://uuid@203.0.113.42:443?type=xhttp&security=reality#US-XHTTP-vpn-140",
             "🇺🇸 США (xHTTP)",
         ),
         "PL-gRPC": (
-            "vless://uuid@176.108.250.142:443?type=grpc&security=reality#PL-gRPC-vpn-140",
+            "vless://uuid@203.0.113.42:443?type=grpc&security=reality#PL-gRPC-vpn-140",
             "🇵🇱 Польша (gRPC)",
         ),
         "FI-REALITY": (
-            "vless://uuid@176.108.250.142:443?type=tcp&security=reality#FI-REALITY-vpn-140",
+            "vless://uuid@203.0.113.42:443?type=tcp&security=reality#FI-REALITY-vpn-140",
             "🇫🇮 Финляндия (Reality)",
         ),
     }
@@ -179,9 +183,9 @@ def test_kit_profile_names_use_country_and_actual_transport():
 
 
 def test_incy_uses_uri_transport_not_display_label():
-    uri = "vless://uuid@176.108.250.142:443?type=grpc&security=reality#FI-gRPC"
+    uri = "vless://uuid@203.0.113.42:443?type=grpc&security=reality#FI-gRPC"
     assert incy_profile_allowed(uri, "RU|Россия", "🇺🇸 США (Reality)")
-    unsupported = "vless://uuid@176.108.250.142:443?type=tcp&security=none#US-RAW"
+    unsupported = "vless://uuid@203.0.113.42:443?type=tcp&security=none#US-RAW"
     assert not incy_profile_allowed(unsupported, "RU|Россия", "🇺🇸 США (Reality)")
 
 
@@ -189,6 +193,52 @@ def test_amneziawg_and_wireguard_have_distinct_names():
     node = SimpleNamespace(region="SE|Швеция")
     assert localized_profile_name(node, "vpn://encoded#vpn-167", 0) == "🇸🇪 Швеция (AmneziaWG)"
     assert localized_profile_name(node, "wireguard://key@host:51820", 0) == "🇸🇪 Швеция (WireGuard)"
+
+
+def test_amneziawg31_uses_embedded_endpoint_and_actual_protocol():
+    config = (
+        "[Interface]\nPrivateKey = client\nAddress = 10.88.31.2/32\n"
+        "HeaderProtectionKey = protection\nContentPaddingAddition = 0-32\n"
+        "\n[Peer]\nPublicKey = server\nEndpoint = 203.0.113.42:51822\n"
+    )
+    uri = "vpn://" + urlsafe_b64encode(config.encode()).decode().rstrip("=")
+    assert amnezia_config_endpoint(uri) == ("203.0.113.42", 51822)
+    node = SimpleNamespace(region="RU|Россия")
+    settings = SimpleNamespace(config={"alternate_profile_labels": {"AmneziaWG 3.1": "🇸🇪 Швеция"}})
+    assert profile_name_for_node(node, settings, uri, 0) == "🇸🇪 Швеция (AmneziaWG 3.1)"
+    assert not incy_profile_allowed(uri, "RU|Россия")
+
+
+def test_amnezia_endpoint_rejects_invalid_and_ambiguous_configs():
+    assert amnezia_config_endpoint("vpn://invalid") is None
+    for endpoint in ("host:99999", "user@host:51822", "host:51822/path", "host"):
+        config = "[Peer]\nEndpoint = " + endpoint + "\n"
+        uri = "vpn://" + urlsafe_b64encode(config.encode()).decode()
+        assert amnezia_config_endpoint(uri) is None
+
+
+def test_alternate_amnezia_profile_is_selected_by_embedded_ru_endpoint():
+    config = (
+        "[Interface]\nPrivateKey = client\nAddress = 10.88.31.2/32\n"
+        "HeaderProtectionKey = protection\n\n[Peer]\nPublicKey = server\n"
+        "Endpoint = 203.0.113.42:51822\n"
+    )
+    uri = "vpn://" + urlsafe_b64encode(config.encode()).decode().rstrip("=")
+    foreign = "vpn://" + urlsafe_b64encode(config.replace("203.0.113.42", "198.51.100.23").encode()).decode()
+    node = SimpleNamespace(id=4, ip_address="203.0.113.42", region="RU|Россия", latency_ms=30)
+    config_row = SimpleNamespace(config={
+        "share_address": "203.0.113.42", "alternate_profile_links": True,
+        "api_address": "https://panel.example/", "alternate_profile_labels": {"AmneziaWG 3.1": "🇸🇪 Швеция"},
+    })
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(node, config_row)])))
+    client = SimpleNamespace(id=137, node_id=3, protocol="vless")
+    source = SimpleNamespace(config={"alternate_node_ids": [4]})
+    with patch("app.api.routes.client.ThreeXUIClient") as panel, patch("app.api.routes.client.node_accepts_clients", return_value=True):
+        panel.return_value.get_client_links = AsyncMock(return_value=[uri, foreign])
+        profiles = asyncio.run(alternate_client_profiles(db, client, source))
+    assert len(profiles) == 1
+    assert profiles[0]["name"] == "🇸🇪 Швеция (AmneziaWG 3.1)"
+    assert profiles[0]["wireguard_config"] == config
 
 
 def test_amnezia_import_filters_unsupported_transports():
@@ -207,19 +257,19 @@ def test_amnezia_import_filters_unsupported_transports():
 
 def test_wireguard_uri_converts_to_amnezia_import_file():
     config = wireguard_uri_config(
-        "wireguard://private-key@176.108.250.142:51820"
+        "wireguard://private-key@203.0.113.42:51820"
         "?address=10.8.1.2%2F32&publickey=server-key&mtu=1420"
     )
     assert "PrivateKey = private-key\n" in config
     assert "Address = 10.8.1.2/32\n" in config
     assert "PublicKey = server-key\n" in config
-    assert "Endpoint = 176.108.250.142:51820\n" in config
+    assert "Endpoint = 203.0.113.42:51820\n" in config
     assert wireguard_uri_config("vless://id@example.com:443") is None
 
 
 def test_wireguard_can_be_pasted_into_amnezia_as_text_key():
     uri = (
-        "wireguard://private-key@176.108.250.142:51820"
+        "wireguard://private-key@203.0.113.42:51820"
         "?address=10.8.1.2%2F32&publickey=server-key"
     )
     key = amnezia_import_key({"config": uri})
@@ -231,9 +281,9 @@ def test_wireguard_can_be_pasted_into_amnezia_as_text_key():
 
 
 def test_profile_deduplication_ignores_label_but_keeps_transport_parameters():
-    first = "vless://uuid@176.108.250.142:443?security=reality&type=grpc#US-gRPC"
-    duplicate = "vless://uuid@176.108.250.142:443?type=grpc&security=reality#🇺🇸 США (gRPC)"
-    other = "vless://uuid@176.108.250.142:443?type=grpc&security=reality&sni=pl.example#PL-gRPC"
+    first = "vless://uuid@203.0.113.42:443?security=reality&type=grpc#US-gRPC"
+    duplicate = "vless://uuid@203.0.113.42:443?type=grpc&security=reality#🇺🇸 США (gRPC)"
+    other = "vless://uuid@203.0.113.42:443?type=grpc&security=reality&sni=pl.example#PL-gRPC"
 
     assert profile_identity(first) == profile_identity(duplicate)
     assert profile_identity(first) != profile_identity(other)

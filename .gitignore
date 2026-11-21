@@ -13,3 +13,7 @@ __pycache__/
 *.log
 
 .DS_Store
+
+/.codex/
+/OpenWrt_codex_fedora.bin
+/router-backups/
