@@ -84,7 +84,7 @@ def deliver(root: Path, event: dict) -> bool:
     if str(root).startswith("/home/freedman/vpn-service"):
         command = ["docker", "exec", "-i", "vpn-api", "python", "-m", "app.admin_alert_cli"]
     else:
-        target = os.environ.get("FREEDOMVPN_ALERT_SSH_TARGET", "root@192.168.10.244")
+        target = os.environ["FREEDOMVPN_ALERT_SSH_TARGET"]
         command = [
             "ssh",
             "-o",
@@ -139,6 +139,12 @@ def run() -> int:
         print("usage: notify_admin_event.py commit|assistant|test-*", file=sys.stderr)
         return 2
     mode = sys.argv[1]
+    if not str(root).startswith("/home/freedman/vpn-service") and not os.environ.get("FREEDOMVPN_ALERT_SSH_TARGET"):
+        if mode == "commit":
+            return 0
+        print("Укажите FREEDOMVPN_ALERT_SSH_TARGET для отправки уведомлений с этой машины.", file=sys.stderr)
+        return 2
+
     try:
         if mode == "commit":
             new_event = commit_event(root)
