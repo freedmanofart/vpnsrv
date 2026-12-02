@@ -1606,6 +1606,8 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             client = await db.get(VPNClient, self.client_id)
             token = incy_subscription_token(client.id, client.expires_at)
 
+        awg31_file = "[Interface]\nPrivateKey = test\nHeaderProtectionKey = test-header\n"
+        awg31_uri = "vpn://" + base64.urlsafe_b64encode(awg31_file.encode()).decode().rstrip("=")
         profiles = [
             {"name": "Швеция (Reality)", "config": "vless://id@se.example:443?type=tcp&security=reality"},
             {"name": "Швеция (WebSocket)", "config": "vless://id@se.example:443?type=ws&security=tls"},
@@ -1618,6 +1620,7 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             {"name": "Россия (WireGuard)", "config": "wireguard://private@ru.example:51820?address=10.8.1.2/32&publickey=server"},
             {"name": "Швеция (Hysteria2)", "config": "hysteria2://secret@se.example:443"},
             {"name": "Швеция (TUIC)", "config": "tuic://id:secret@se.example:8444"},
+            {"name": "Албания (AmneziaWG 3.1)", "config": awg31_uri, "wireguard_config": awg31_file},
         ]
         with (
             patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)),
@@ -1647,13 +1650,16 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.assertNotIn("Швеция (Hysteria2)", response.text)
         self.assertNotIn("Швеция (TUIC)", response.text)
         self.assertIn('data-config="vpn://encoded"', response.text)
-        self.assertEqual(2, response.text.count('data-config="vpn://'))
+        self.assertEqual(3, response.text.count('data-config="vpn://'))
         self.assertNotIn('data-config="wireguard://', response.text)
         self.assertNotIn('copy.hidden = isFile', response.text)
         self.assertNotIn("Открыть ключ", response.text)
         self.assertNotIn('id="open-amnezia"', response.text)
         self.assertIn(f"/v1/client/amnezia-config/{token}/7", response.text)
         self.assertIn(f"/v1/client/amnezia-config/{token}/8", response.text)
+        self.assertIn(f'/v1/client/amnezia-config/{token}/11">Албания (AmneziaWG 3.1)', response.text)
+        self.assertLess(response.text.index("Россия (WireGuard)"), response.text.index("Албания (AmneziaWG 3.1)"))
+        self.assertLess(response.text.index("Албания (AmneziaWG 3.1)"), response.text.index("Швеция (Reality)"))
         self.assertEqual("no-store", response.headers["cache-control"])
         self.assertEqual("no-referrer", response.headers["referrer-policy"])
 

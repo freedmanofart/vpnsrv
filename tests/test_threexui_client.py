@@ -59,6 +59,7 @@ class ThreeXUIClientTests(IsolatedAsyncioTestCase):
         self.assertEqual("https://master.example/hidden/panel/api/clients/add", add[1])
         self.assertEqual([17], add[2]["json"]["inboundIds"])
         self.assertEqual("uuid-1", add[2]["json"]["client"]["id"])
+        self.assertRegex(add[2]["json"]["client"]["auth"], r"^[0-9a-f]{32}$")
         self.assertEqual(1893456000000, add[2]["json"]["client"]["expiryTime"])
         self.assertEqual(12345, add[2]["json"]["client"]["tgId"])
         self.assertEqual(3, add[2]["json"]["client"]["limitIp"])

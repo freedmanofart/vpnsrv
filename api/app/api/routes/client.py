@@ -1732,7 +1732,9 @@ async def client_import_apps_page(
         "<span class=\"arrow\" aria-hidden=\"true\">&#8594;</span></a>"
         for name, description, url in apps
     )
-    options = []
+    wireguard_options = []
+    amneziawg_options = []
+    other_options = []
     for index, profile in enumerate(profiles):
         config = str(profile.get("config") or "")
         import_key = amnezia_import_key(profile)
@@ -1745,11 +1747,18 @@ async def client_import_apps_page(
             else ""
         )
         name = str(profile.get("name") or profile_display_name(config, index))
-        options.append(
+        option = (
             f'<option data-config="{html.escape(import_key, quote=True)}" '
             f'data-download="{html.escape(download, quote=True)}">'
             f'{html.escape(name)}</option>'
         )
+        if scheme == "wireguard":
+            wireguard_options.append(option)
+        elif scheme == "vpn" and profile_transport_variant(config) == "AmneziaWG 3.1":
+            amneziawg_options.append(option)
+        else:
+            other_options.append(option)
+    options = wireguard_options + amneziawg_options + other_options
     amnezia_content = (
         '<p>Выберите конфигурацию. Amnezia VPN добавляет профили по одному: '
         'скопируйте ключ и вставьте его в приложении. Для WireGuard и '

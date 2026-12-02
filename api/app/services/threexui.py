@@ -89,6 +89,8 @@ class ThreeXUIClient:
                         # Shadowsocks 2022 AES-128 when the client is attached
                         # to the KIT profile set later in provisioning.
                         "password": base64.b64encode(secrets.token_bytes(16)).decode("ascii"),
+                        # Reuse one Hysteria2 credential across later attachments.
+                        "auth": secrets.token_hex(16),
                         "flow": flow,
                         "enable": True,
                         "totalGB": total_gb,
