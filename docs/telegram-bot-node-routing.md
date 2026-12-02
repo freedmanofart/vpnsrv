@@ -47,16 +47,18 @@ Tailscale-IP, а master relay — только локальный Docker gateway
 ## MTProto и Telegram Bot API
 
 Пользовательский MTProto принимает подключения к `153.51.36.122:10445/TCP`.
-Nginx на RU передаёт их по Tailscale на Nginx SW, затем на входящий
-MTProto `127.0.0.1:10445` на SW (ID `22` на мастере). Ссылку `tg://proxy`
-сохраняют в `TELEGRAM_PROXY_URL` для [уведомлений](notifications.md)
-и [страницы импорта](client-import.md).
+Nginx на RU передаёт их в локальный MTProto `127.0.0.1:10447` (ID `77`
+на мастере). MTProto использует SOCKS5-мост Xray и исходящий `cascade-al`
+для выхода через Албанию. Для Telegram DC задано `preferIp=prefer-ipv4`.
+Действующая ссылка `tg://proxy` сохранена в `TELEGRAM_PROXY_URL` для
+[уведомлений](notifications.md) и [страницы импорта](client-import.md).
 
 Для входящих VPN на RU в `sniffing.ipsExcluded` добавлен адрес прокси
 `153.51.36.122/32`. Иначе Xray может принять TLS SNI из MTProto за адрес
 назначения. Правило Xray для TCP на `153.51.36.122:10445` передаёт соединение во
-внутренний слушатель Nginx на RU. Оттуда MTProto идёт до SW. Правила выхода в
-интернет для остальных запросов каждого профиля сохраняются.
+внутренний слушатель Nginx на RU. Этот же слушатель используется новыми
+каскадными профилями WireGuard, AmneziaWG 3.1 и Hysteria2. Для остальных
+запросов действует маршрут выбранного профиля.
 
 Исходящее подключение Xray `mtproto-local` использует `freedom` с
 `redirect: 10.133.0.25:10445`. В его `finalRules` разрешён только TCP на
