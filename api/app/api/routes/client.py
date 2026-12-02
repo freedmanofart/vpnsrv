@@ -407,8 +407,10 @@ def alternate_profile_name(
     labels = config.get("alternate_profile_labels", {})
     profile_key = clean_profile_name(link_name).upper()
     exact_labels = config.get("alternate_profile_exact_labels", {})
-    if isinstance(exact_labels, dict) and profile_key:
-        exact_label = exact_labels.get(profile_key)
+    if isinstance(exact_labels, dict):
+        exact_label = exact_labels.get(profile_key) if profile_key else None
+        if not exact_label and port:
+            exact_label = exact_labels.get(str(port))
         if isinstance(exact_label, str) and exact_label.strip():
             return exact_label.strip()
     label = labels.get(profile_key) if isinstance(labels, dict) and profile_key else None
@@ -1988,6 +1990,14 @@ async def amnezia_import_redirect(
     )
 
 
+def tunnel_download_filename(profile_name: str, stem: str, default: str) -> str:
+    flag = profile_name.partition(" ")[0]
+    if flag in {"🇷🇺", "🇸🇪"} or not re.fullmatch("[🇦-🇿]{2}", flag):
+        return default
+    country = "".join(chr(ord(letter) - ord("🇦") + ord("a")) for letter in flag)
+    return f"{stem}-{country}.conf"
+
+
 @router.get("/amnezia-config/{token}/{profile_index}", include_in_schema=False)
 async def amnezia_profile_config(
     token: str,
@@ -2004,13 +2014,15 @@ async def amnezia_profile_config(
     if scheme == "vpn":
         config = profile.get("wireguard_config")
         filename = (
-            "amneziawg-3.1-ru-sw.conf"
+            tunnel_download_filename(
+                profile["name"], "amneziawg-3.1-ru", "amneziawg-3.1-ru-sw.conf"
+            )
             if profile_transport_variant(uri) == "AmneziaWG 3.1"
-            else "amneziawg.conf"
+            else tunnel_download_filename(profile["name"], "amneziawg", "amneziawg.conf")
         )
     elif scheme == "wireguard":
         config = wireguard_uri_config(uri)
-        filename = "wireguard.conf"
+        filename = tunnel_download_filename(profile["name"], "wireguard", "wireguard.conf")
     else:
         config = None
     if not config:

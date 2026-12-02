@@ -135,6 +135,21 @@ def test_alternate_profile_name_falls_back_to_transport_variant():
     assert name == "🇷🇺 Россия (Reality)"
 
 
+def test_exact_port_label_identifies_amneziawg_without_link_name():
+    node = SimpleNamespace(region="RU|Россия")
+    config = SimpleNamespace(config={
+        "alternate_profile_labels": {"AmneziaWG 3.1": "🇸🇪 Швеция"},
+        "alternate_profile_exact_labels": {"8445": "🇦🇱 Албания (AmneziaWG 3.1)"},
+    })
+
+    assert alternate_profile_name(
+        node, config, "vpn://encoded", 0, "AmneziaWG 3.1", 8445
+    ) == "🇦🇱 Албания (AmneziaWG 3.1)"
+    assert alternate_profile_name(
+        node, config, "vpn://encoded", 0, "AmneziaWG 3.1", 8443
+    ) == "🇸🇪 Швеция (AmneziaWG 3.1)"
+
+
 def test_incy_allows_labeled_ru_cascade_reality_profiles():
     assert incy_profile_allowed(
         "vless://uuid@203.0.113.42:443?security=reality#REALITY",

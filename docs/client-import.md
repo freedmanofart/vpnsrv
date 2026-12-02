@@ -48,6 +48,18 @@ Trojan, Shadowsocks, SOCKS и Hysteria2 профили; TUIC, WireGuard, Amnezia
 Схема, ограничения и проверки описаны в
 [инструкции по AWG-каскаду](amneziawg-ru-cascade.md).
 
+Каскад через Албанию добавляет три варианта с входом через RU.
+
+| Профиль | Порт на RU | Где импортировать |
+|---|---:|---|
+| 🇦🇱 Албания (WireGuard) | UDP/51824 | Amnezia VPN или WireGuard, файл `wireguard-al.conf` |
+| 🇦🇱 Албания (AmneziaWG 3.1) | UDP/8445 | Amnezia VPN с поддержкой 3.1, файл `amneziawg-3.1-ru-al.conf` |
+| 🇦🇱 Албания (Hysteria2) | UDP/8446 | INCY, Happ и V2rayTUN при обновлении подписки |
+
+Три входящих прикрепляются к той же записи клиента в 3x-ui. Имена в импорте
+задаются по публичному порту, в том числе для ключей AmneziaWG без названия
+внутри ссылки.
+
 Импортёр AmneziaVPN принимает отдельные `vpn://`, VLESS, VMess, Trojan и
 Shadowsocks-ключи. Из VLESS в списке остаются проверяемые импортёром
 TCP/REALITY, WebSocket и gRPC. VLESS xHTTP не предлагается: текущий импортёр

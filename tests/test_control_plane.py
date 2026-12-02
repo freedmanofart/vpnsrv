@@ -1674,20 +1674,32 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             client = await db.get(VPNClient, self.client_id)
             token = incy_subscription_token(client.id, client.expires_at)
 
+        awg_al_config = "[Interface]\nPrivateKey = awg-al\nHeaderProtectionKey = header\n[Peer]\nEndpoint = 203.0.113.42:8445\n"
+        awg_al_uri = "vpn://" + base64.urlsafe_b64encode(awg_al_config.encode()).decode().rstrip("=")
         profiles = [
             {"name": "AmneziaWG", "config": "vpn://encoded", "wireguard_config": "[Interface]\nPrivateKey = awg\n"},
             {"name": "WireGuard", "config": "wireguard://private@203.0.113.42:51820?address=10.8.1.2/32&publickey=server"},
+            {"name": "🇦🇱 Албания (AmneziaWG 3.1)", "config": awg_al_uri, "wireguard_config": awg_al_config},
+            {"name": "🇦🇱 Албания (WireGuard)", "config": "wireguard://private@203.0.113.42:51824?address=10.88.33.2/32&publickey=server"},
         ]
         with patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)):
             awg = await self.client.get(f"/v1/client/amnezia-config/{token}/0")
             wg = await self.client.get(f"/v1/client/amnezia-config/{token}/1")
-            missing = await self.client.get(f"/v1/client/amnezia-config/{token}/2")
+            awg_al = await self.client.get(f"/v1/client/amnezia-config/{token}/2")
+            wg_al = await self.client.get(f"/v1/client/amnezia-config/{token}/3")
+            missing = await self.client.get(f"/v1/client/amnezia-config/{token}/4")
         self.assertEqual(200, awg.status_code)
         self.assertIn("PrivateKey = awg", awg.text)
         self.assertIn('filename="amneziawg.conf"', awg.headers["content-disposition"])
         self.assertEqual(200, wg.status_code)
         self.assertIn("Endpoint = 203.0.113.42:51820", wg.text)
         self.assertIn('filename="wireguard.conf"', wg.headers["content-disposition"])
+        self.assertEqual(200, awg_al.status_code)
+        self.assertEqual(awg_al_config, awg_al.text)
+        self.assertIn('filename="amneziawg-3.1-ru-al.conf"', awg_al.headers["content-disposition"])
+        self.assertEqual(200, wg_al.status_code)
+        self.assertIn("Endpoint = 203.0.113.42:51824", wg_al.text)
+        self.assertIn('filename="wireguard-al.conf"', wg_al.headers["content-disposition"])
         self.assertEqual(404, missing.status_code)
 
         legacy = await self.client.get(f"/v1/client/amnezia-import/{token}", follow_redirects=False)
