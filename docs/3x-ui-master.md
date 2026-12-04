@@ -59,7 +59,6 @@ Master подключается к дочерним нодам по HTTPS с п�
 | Нода | HTTPS-адрес управления | `allowPrivateAddress` |
 |---|---|---|
 | RU (ID 8) | `153.51.36.122:2053` | `false` |
-| SW (ID 6) | `sw-node2.taile485ac.ts.net:10000` | `true` |
 
 Публичные адреса VPN-профилей настраиваются отдельно в разделе «Хосты».
 Закрытый путь каждой панели и API-токен берутся из её рабочей конфигурации.
@@ -99,7 +98,7 @@ systemd timer проверяет сертификат каждые 2 дня и �
  действия остаётся не больше 3 дней:
 
 ```bash
-sudo THREEXUI_IP_CERT_ADDRESS=89.127.212.239 \
+sudo THREEXUI_IP_CERT_ADDRESS=153.51.36.122 \
   /usr/local/sbin/renew_3xui_ip_cert.sh
 ```
 

@@ -36,9 +36,25 @@
 
 ## Codex и сетевой маршрут
 
-Шлюз использует `HTTP_PROXY` и `HTTPS_PROXY` через вспомогательный контейнер `openclaw-codex-egress`. Он направляет запросы к `chatgpt.com` и `auth.openai.com` через отдельный ретранслятор CONNECT на шведской ноде `sw-node2` по Tailscale. Ретранслятор слушает только `100.117.14.51:18791`, принимает запросы только от главной ноды `100.102.21.123` и разрешает соединения только к этим двум TLS-хостам. К остальным публичным HTTP/HTTPS-адресам вспомогательный контейнер подключается напрямую с главной ноды; частные и локальные адреса блокируются. Telegram Bot API доступен напрямую.
+Шлюз использует `HTTP_PROXY` и `HTTPS_PROXY` через контейнер
+`openclaw-codex-egress`. Запросы к `chatgpt.com` и `auth.openai.com` идут
+через CONNECT на RU по Tailscale. Реле слушает `100.83.148.98:18791` и
+принимает запросы от мастера `100.102.21.123`. Два локальных входа Xray
+на RU направляют TLS к этим адресам через `cascade-by`. Остальные публичные
+HTTP/HTTPS-адреса контейнер открывает с мастера.
 
-На `sw-node2` установите `deploy/openclaw-freedomvpn/codex-upstream-proxy.py` в `/usr/local/libexec/openclaw-codex-upstream.py`, а `deploy/systemd/openclaw-codex-upstream.service` — в `/etc/systemd/system/openclaw-codex-upstream.service`; затем выполните `systemctl daemon-reload && systemctl enable --now openclaw-codex-upstream`. Проверьте службу командами `systemctl status openclaw-codex-upstream` и `journalctl -u openclaw-codex-upstream`. На главной ноде проверьте `docker compose ps` и `docker compose logs --tail=50 openclaw-codex-egress openclaw-gateway`. Не публикуйте порты `18791` и `3128` в интернете и не расширяйте список разрешённых хостов без проверки.
+В шаблоне Xray на RU создайте два входа `dokodemo-door`.
+Вход `openclaw-codex-tls` слушает `127.0.0.1:18792` и передаёт TCP в
+`chatgpt.com:443`. Вход `openclaw-auth-tls` слушает `127.0.0.1:18793` и
+передаёт TCP в `auth.openai.com:443`. Правило `openclaw-codex-via-by`
+направляет оба входа в `cascade-by`.
+
+На RU установите `codex-upstream-proxy.py` в
+`/usr/local/libexec/openclaw-codex-upstream.py` и скопируйте
+`deploy/systemd/openclaw-codex-upstream.service` в `/etc/systemd/system/`.
+Выполните `systemctl daemon-reload && systemctl enable --now openclaw-codex-upstream`.
+С мастера проверьте оба адреса через `curl -x http://100.83.148.98:18791`.
+Порт `3128` используется во внутренней сети Docker.
 
 ## Панель управления
 

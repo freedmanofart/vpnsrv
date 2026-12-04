@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import ipaddress
 import logging
 import os
 import re
@@ -7,29 +6,16 @@ import select
 import socket
 import socketserver
 
-LISTEN_HOST = os.environ.get("CODEX_PROXY_BIND", "100.117.14.51")
+LISTEN_HOST = os.environ["CODEX_PROXY_BIND"]
 LISTEN_PORT = int(os.environ.get("CODEX_PROXY_PORT", "18791"))
 ALLOWED_CLIENTS = set(filter(None, os.environ.get("CODEX_PROXY_CLIENTS", "100.102.21.123").split(",")))
-ALLOWED_HOSTS = {"chatgpt.com", "auth.openai.com"}
+TLS_TUNNELS = {
+    "chatgpt.com": 18792,
+    "auth.openai.com": 18793,
+}
 MAX_HEADER_BYTES = 16384
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s")
-
-
-def connect_public(host, port):
-    errors = []
-    for family, socktype, proto, _, address in socket.getaddrinfo(host, port, type=socket.SOCK_STREAM):
-        try:
-            if not ipaddress.ip_address(address[0].split("%", 1)[0]).is_global:
-                continue
-            upstream = socket.socket(family, socktype, proto)
-            upstream.settimeout(15)
-            upstream.connect(address)
-            upstream.settimeout(None)
-            return upstream
-        except OSError as exc:
-            errors.append(type(exc).__name__)
-    raise OSError("no public upstream address (%s)" % ",".join(errors[-3:]))
 
 
 class Handler(socketserver.BaseRequestHandler):
@@ -70,14 +56,15 @@ class Handler(socketserver.BaseRequestHandler):
                 self.reply("400 Bad Request", "invalid destination")
                 return
             host = match.group(1).lower().rstrip(".")
-            if host not in ALLOWED_HOSTS or match.group(2) != "443":
+            if host not in TLS_TUNNELS or match.group(2) != "443":
                 logging.warning("deny client=%s host=%s reason=destination", client_ip, host[:120])
                 self.reply("403 Forbidden", "destination denied")
                 return
 
-            upstream = connect_public(host, 443)
+            upstream = socket.create_connection(("127.0.0.1", TLS_TUNNELS[host]), timeout=15)
+            upstream.settimeout(None)
             logging.info("allow client=%s host=%s", client_ip, host)
-            self.request.sendall(b"HTTP/1.1 200 Connection established\r\nProxy-Agent: OpenClawSwedenCodexRelay\r\n\r\n")
+            self.request.sendall(b"HTTP/1.1 200 Connection established\r\nProxy-Agent: FreedomVPN-Codex-Relay\r\n\r\n")
             self.request.settimeout(None)
             self.request.setblocking(True)
             if data.partition(b"\r\n\r\n")[2]:

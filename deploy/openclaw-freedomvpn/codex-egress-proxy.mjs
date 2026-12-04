@@ -4,9 +4,9 @@ import net from "node:net";
 const HOST = "0.0.0.0";
 const PORT = Number(process.env.PORT || 3128);
 const OPENAI_HOSTS = new Set(["chatgpt.com", "auth.openai.com"]);
-const UPSTREAM_HOST = process.env.CODEX_UPSTREAM_PROXY_HOST || "100.117.14.51";
+const UPSTREAM_HOST = process.env.CODEX_UPSTREAM_PROXY_HOST;
 const UPSTREAM_PORT = Number(process.env.CODEX_UPSTREAM_PROXY_PORT || 18791);
-const UPSTREAM_ROUTE = process.env.CODEX_UPSTREAM_ROUTE || "sweden";
+const UPSTREAM_ROUTE = process.env.CODEX_UPSTREAM_ROUTE || "upstream";
 const MAX_HEADER_BYTES = 32768;
 
 function isPublicIPv4(address) {
@@ -93,6 +93,7 @@ function connect(host, port) {
 }
 
 function openViaUpstreamProxy(host, port) {
+  if (!UPSTREAM_HOST) throw new Error("OpenAI upstream proxy is not configured");
   return new Promise((resolve, reject) => {
     const socket = net.createConnection({ host: UPSTREAM_HOST, port: UPSTREAM_PORT });
     socket.setTimeout(12000, () => socket.destroy(new Error("upstream proxy timeout")));

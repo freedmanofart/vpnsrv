@@ -815,11 +815,11 @@ async def alternate_client_profiles(
                         selected.append((link, variant, link_port, link_name))
             except (ThreeXUIError, TypeError, ValueError):
                 selected = []
-        if node.id == client.node_id:
+        if node.id == client.node_id and not alternate_profiles_only(source_config):
             selected = [
                 item for item in selected if item[1] != "Reality"
             ]
-        elif not selected:
+        elif node.id != client.node_id and not selected:
             fallback = build_client_uri(client, node, node_config.config)
             if fallback:
                 selected = [(fallback, "", None, "")]

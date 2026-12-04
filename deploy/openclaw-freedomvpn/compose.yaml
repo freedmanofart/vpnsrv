@@ -45,9 +45,9 @@ services:
     init: true
     command: ["node", "/opt/freedomvpn/codex-egress-proxy.mjs"]
     environment:
-      CODEX_UPSTREAM_PROXY_HOST: 100.117.14.51
+      CODEX_UPSTREAM_PROXY_HOST: 100.83.148.98
       CODEX_UPSTREAM_PROXY_PORT: "18791"
-      CODEX_UPSTREAM_ROUTE: sweden
+      CODEX_UPSTREAM_ROUTE: ru-by
       PORT: "3128"
     volumes:
       - ./codex-egress-proxy.mjs:/opt/freedomvpn/codex-egress-proxy.mjs:ro
