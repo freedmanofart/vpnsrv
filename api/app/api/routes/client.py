@@ -773,6 +773,7 @@ async def alternate_client_profiles(
     seen_links = set()
     for node, node_config in result.all():
         link_host = str(node_config.config.get("share_address") or "").lower().strip()
+        excluded_endpoints = node_config.config.get("alternate_profile_excluded_endpoints", [])
         link_variants = {
             ("tuic", 443, ""): "TUIC",
             ("tuic", 8444, ""): "TUIC",
@@ -806,6 +807,8 @@ async def alternate_client_profiles(
                     if (link_hostname or "").lower() != link_host:
                         continue
                     scheme = parsed.scheme.lower()
+                    if isinstance(excluded_endpoints, list) and f"{scheme}:{link_port}" in excluded_endpoints:
+                        continue
                     security = parse_qs(parsed.query).get("security", [""])[0].lower()
                     link_name = clean_profile_name(unquote(parsed.fragment)).upper()
                     variant = profile_transport_variant(link, link_name)

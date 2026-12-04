@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from base64 import urlsafe_b64decode, urlsafe_b64encode
 import asyncio
 from unittest.mock import AsyncMock, patch
+from urllib.parse import urlsplit
 
 from app.api.routes.client import (
     amnezia_import_key,
@@ -279,6 +280,30 @@ def test_self_alternate_only_publishes_all_reality_cascades():
     assert [profile["name"] for profile in profiles] == [
         "🇧🇾 Беларусь (TCP Reality)",
         "🇨🇭 Швейцария (TCP Reality)",
+    ]
+
+
+def test_alternate_profiles_exclude_only_the_configured_protocol_and_port():
+    node = SimpleNamespace(id=4, ip_address="203.0.113.42", region="RU|Россия", latency_ms=30)
+    config_row = SimpleNamespace(config={
+        "share_address": node.ip_address,
+        "alternate_profile_links": True,
+        "profiles_via_alternate_only": True,
+        "alternate_profile_excluded_endpoints": ["tuic:8444"],
+    })
+    db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(node, config_row)])))
+    client = SimpleNamespace(id=137, node_id=node.id, protocol="vless")
+    links = [
+        "tuic://id:secret@203.0.113.42:8444#TUIC-vpn-137",
+        "tuic://id:secret@203.0.113.42:9444#ALT-TUIC-vpn-137",
+        "hysteria2://secret@203.0.113.42:8444#Hysteria2-vpn-137",
+    ]
+    with patch("app.api.routes.client.ThreeXUIClient") as panel, patch("app.api.routes.client.node_accepts_clients", return_value=True):
+        panel.return_value.get_client_links = AsyncMock(return_value=links)
+        profiles = asyncio.run(alternate_client_profiles(db, client, config_row))
+    assert [(profile["protocol"], urlsplit(profile["config"]).port) for profile in profiles] == [
+        ("tuic", 9444),
+        ("hysteria2", 8444),
     ]
 
 
