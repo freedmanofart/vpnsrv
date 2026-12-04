@@ -1,12 +1,12 @@
 [Unit]
-Description=Telegram API TLS relay from master to the Sweden upstream via RU
+Description=Telegram Bot API TLS relay through the Belarus outbound
 Wants=network-online.target
 After=network-online.target tailscaled.service
 Requires=tailscaled.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/socat TCP-LISTEN:18443,bind=100.83.148.98,reuseaddr,fork TCP:100.117.14.51:18443
+ExecStart=/usr/bin/socat TCP-LISTEN:18443,bind=100.83.148.98,reuseaddr,fork TCP:127.0.0.1:18444
 Restart=always
 RestartSec=2
 NoNewPrivileges=true

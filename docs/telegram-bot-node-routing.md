@@ -1,11 +1,10 @@
-# Маршрутизация Telegram-бота через каскад RU → SE
+# Маршрутизация Telegram-бота через каскад RU → BY
 
-Этот runbook описывает резервный HTTPS-маршрут Telegram API через каскад
-master → RU → SE и откат обратно на прямое подключение.
+После отключения шведской ноды Telegram Bot API работает через каскад
+master → RU → BY. Ниже описаны запуск, проверка и возврат на прямое подключение.
 
-Контейнеры `vpn-bot` и `vpn-api` остаются на master. Через ноду передаётся только
-TLS-трафик к `api.telegram.org`; VPN-трафик клиентов и остальные исходящие
-соединения не меняются.
+Контейнеры `vpn-bot` и `vpn-api` на мастере используют это реле только для
+TLS-соединений с `api.telegram.org`.
 
 ## Текущая схема
 
@@ -20,9 +19,9 @@ master 172.17.0.1:443
         v
 ru-node 100.83.148.98:18443
         |
-        | Tailscale
+        | локальный TCP-туннель Xray
         v
-sw-node 100.117.14.51:18443
+RU 127.0.0.1:18444 → cascade-by
         |
         v
 api.telegram.org:443
@@ -33,16 +32,15 @@ api.telegram.org:443
 - master: `freedomvpn`;
 - RU-нода: публичный IP `153.51.36.122`;
 - Tailscale IP RU: `100.83.148.98`;
-- SE-нода: публичный IP `89.127.212.239`;
-- Tailscale IP SE: `100.117.14.51`;
-- порт каскадного реле на RU и upstream на SE: `18443`;
+- вход реле на Tailscale IP RU: `18443/TCP`;
+- локальный вход Xray на RU: `127.0.0.1:18444`, тег `telegram-bot-api`;
+- правило маршрутизации: `telegram-bot-api-via-by` с выходом `cascade-by`;
 - Docker host-gateway master: `172.17.0.1`;
-- systemd-unit SE: `telegram-api-upstream.service`;
 - systemd-unit RU: `telegram-api-ru-relay.service`;
 - systemd-unit master: `telegram-api-relay.service`.
 
-Не привязывать реле к `0.0.0.0`. Upstream и RU-реле слушают только
-Tailscale-IP, а master relay — только локальный Docker gateway.
+RU-реле слушает Tailscale IP, вход Xray доступен по loopback, а реле
+на master — по локальному Docker gateway.
 
 ## MTProto и Telegram Bot API
 
@@ -86,19 +84,19 @@ curl -4 -sS --connect-timeout 8 -o /dev/null \
   https://api.telegram.org
 ```
 
-Если контейнер работает, но в журнале повторяется `Failed to fetch updates`, а
-прямой `curl` зависает на TLS или получает reset, проверить Telegram с child:
+Если в журнале контейнера повторяется `Failed to fetch updates`, проверьте
+выход Bot API через локальный туннель на RU:
 
 ```bash
-ssh root@89.127.212.239 \
-  "curl -4 -sS --connect-timeout 8 -o /dev/null \
-  -w 'code=%{http_code} tls=%{time_appconnect}\\n' \
-  https://api.telegram.org"
+curl -4 -sS --connect-timeout 8 --max-time 12 \
+  --connect-to api.telegram.org:443:127.0.0.1:18444 \
+  -o /dev/null -w 'code=%{http_code} tls=%{ssl_verify_result}\n' \
+  https://api.telegram.org/
 ```
 
 Код `302` для корня `https://api.telegram.org` означает, что TLS и HTTP работают.
 
-## Включение маршрута через дочернюю ноду
+## Включение маршрута через RU и Беларусь
 
 ### 1. Проверить Tailscale и socat
 
@@ -111,7 +109,7 @@ docker network inspect bridge \
 command -v socat
 ```
 
-На child:
+На RU:
 
 ```bash
 tailscale ip -4
@@ -119,42 +117,44 @@ command -v socat
 ss -ltn 'sport = :18443'
 ```
 
-Ожидаемые адреса для текущей конфигурации: `100.117.14.51` на child и
+Ожидаемые адреса для текущей конфигурации: `100.83.148.98` на RU и
 `172.17.0.1` на master.
 
-### 2. Настроить вышестоящее соединение на SE-нóде
+### 2. Настроить локальный туннель Xray на RU
 
-Создать `/etc/systemd/system/telegram-api-upstream.service`:
+Добавьте этот вход и правило в сохраняемый шаблон Xray на RU.
+Остальные записи в `inbounds` и `routing.rules` сохраняются.
 
-```ini
-[Unit]
-Description=Telegram API upstream TLS relay
-Wants=network-online.target
-After=network-online.target tailscaled.service
-Requires=tailscaled.service
-
-[Service]
-Type=simple
-ExecStart=/usr/bin/socat TCP-LISTEN:18443,bind=100.117.14.51,reuseaddr,fork TCP:api.telegram.org:443
-Restart=always
-RestartSec=2
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectHome=true
-ProtectSystem=strict
-
-[Install]
-WantedBy=multi-user.target
+```json
+{
+  "inbounds": [
+    {
+      "tag": "telegram-bot-api",
+      "listen": "127.0.0.1",
+      "port": 18444,
+      "protocol": "dokodemo-door",
+      "settings": {
+        "address": "api.telegram.org",
+        "port": 443,
+        "network": "tcp"
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      {
+        "type": "field",
+        "ruleTag": "telegram-bot-api-via-by",
+        "inboundTag": ["telegram-bot-api"],
+        "outboundTag": "cascade-by"
+      }
+    ]
+  }
+}
 ```
 
-Включить сервис:
-
-```bash
-systemctl daemon-reload
-systemctl enable --now telegram-api-upstream.service
-systemctl is-enabled telegram-api-upstream.service
-systemctl is-active telegram-api-upstream.service
-```
+Проверьте конфигурацию командой Xray `run -test`, затем проверьте
+TLS через `127.0.0.1:18444` командой из предыдущего раздела.
 
 ### 3. Настроить каскадное реле на RU-нóде
 
@@ -162,14 +162,14 @@ systemctl is-active telegram-api-upstream.service
 
 ```ini
 [Unit]
-Description=Telegram API TLS relay from master to the Sweden upstream via RU
+Description=Telegram Bot API TLS relay through the Belarus outbound
 Wants=network-online.target
 After=network-online.target tailscaled.service
 Requires=tailscaled.service
 
 [Service]
 Type=simple
-ExecStart=/usr/bin/socat TCP-LISTEN:18443,bind=100.83.148.98,reuseaddr,fork TCP:100.117.14.51:18443
+ExecStart=/usr/bin/socat TCP-LISTEN:18443,bind=100.83.148.98,reuseaddr,fork TCP:127.0.0.1:18444
 Restart=always
 RestartSec=2
 NoNewPrivileges=true
@@ -283,26 +283,18 @@ curl -fsS http://127.0.0.1:8000/health
 После отправки `/start` в Telegram в журнале должна появиться строка
 `Update id=... is handled`.
 
-## Перенос канала на другую ноду
+## Смена выходной ноды
 
-1. Проверить прямой доступ новой SE-ноды к `https://api.telegram.org`.
-2. Узнать её Tailscale IP командой `tailscale ip -4`.
-3. Установить на новой SE-нóде upstream-unit, заменив адрес в `bind=`.
-4. На RU заменить адрес после `TCP:` в `telegram-api-ru-relay.service`.
-5. Запустить RU-реле и проверить его доступность с master.
-6. На master заменить адрес после `TCP:` в `telegram-api-relay.service`.
-7. Выполнить `systemctl daemon-reload` и перезапустить relay.
-8. Проверить `getMe`, polling и обработку `/start`.
-9. Только после успешной проверки отключить старый upstream.
+1. На RU проверьте HTTPS до `api.telegram.org` через временный локальный
+   туннель Xray с нужным исходящим подключением.
+2. Сохраните копию шаблона Xray. В правиле `telegram-bot-api-via-by` смените
+   `outboundTag` на тег проверенного исходящего подключения.
+3. Проверьте конфигурацию командой Xray `run -test` и примените правило.
+4. Проверьте TLS через `127.0.0.1:18444` на RU, затем `getMe` из обоих
+   контейнеров на мастере и получение обновлений в журнале бота.
+5. При сбое верните прежнее правило и повторите проверку.
 
-Пример проверки порта новой ноды с master:
-
-```bash
-timeout 5 bash -c '</dev/tcp/NEW_TAILSCALE_IP/18443'
-```
-
-При смене только child-ноды пересоздавать Docker-контейнеры не требуется:
-локальная точка `api.telegram.org -> host-gateway` не меняется.
+При смене выхода используется тот же вход Xray и те же systemd-реле.
 
 ## Откат на прямой маршрут
 
@@ -370,15 +362,8 @@ systemctl disable --now telegram-api-relay.service
 systemctl disable --now telegram-api-ru-relay.service
 ```
 
-На SE:
-
-```bash
-systemctl disable --now telegram-api-upstream.service
-```
-
-Unit-файлы лучше оставить на месте до завершения наблюдения. Для повторного
-включения достаточно выполнить `systemctl enable --now` сначала на child, затем
-на master, вернуть `extra_hosts` и пересоздать `api` и `bot`.
+Для повторного включения проверьте туннель Xray на RU, запустите оба реле,
+верните `extra_hosts` и пересоздайте `api` и `bot`.
 
 ## Диагностика реле
 
@@ -387,26 +372,25 @@ Unit-файлы лучше оставить на месте до заверше�
 systemctl status telegram-api-relay.service --no-pager
 journalctl -u telegram-api-relay.service --since -30m --no-pager
 ss -ltn 'sport = :443'
-tailscale ping 100.117.14.51
+tailscale ping 100.83.148.98
 
 # RU
 systemctl status telegram-api-ru-relay.service --no-pager
 journalctl -u telegram-api-ru-relay.service --since -30m --no-pager
 ss -ltn 'sport = :18443'
-
-# SE
-systemctl status telegram-api-upstream.service --no-pager
-journalctl -u telegram-api-upstream.service --since -30m --no-pager
-ss -ltn 'sport = :18443'
-curl -4 -sS --connect-timeout 8 -I https://api.telegram.org
+ss -ltn 'sport = :18444'
+curl -4 -sS --connect-timeout 8 --max-time 12 \
+  --connect-to api.telegram.org:443:127.0.0.1:18444 \
+  -o /dev/null -w 'code=%{http_code} tls=%{ssl_verify_result}\n' \
+  https://api.telegram.org/
 ```
 
 Частые причины отказа:
 
-- изменился Tailscale IP child;
+- изменился Tailscale IP RU;
 - `socat` не установлен или unit не запущен;
 - порт `18443` занят другим сервисом;
 - `host-gateway` изменился, а master relay остался привязан к старому адресу;
-- на child также появился сетевой блок Telegram;
+- Xray не слушает `127.0.0.1:18444` или действующий выход не достигает Telegram;
 - контейнеры не были пересозданы после изменения `extra_hosts`.
 
