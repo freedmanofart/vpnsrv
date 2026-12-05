@@ -46,8 +46,9 @@ RU-реле слушает Tailscale IP, вход Xray доступен по loo
 
 Пользовательский MTProto принимает подключения к `153.51.36.122:10445/TCP`.
 Nginx на RU передаёт их в локальный MTProto `127.0.0.1:10447` (ID `77`
-на мастере). MTProto использует SOCKS5-мост Xray и исходящий `cascade-al`
-для выхода через Албанию. Для Telegram DC задано `preferIp=prefer-ipv4`.
+на мастере). MTProto использует SOCKS5-мост Xray и исходящий `cascade-by`
+для выхода через Беларусь. Маршрут задаёт поле `outboundTag` входящего
+MTProto на мастере и RU. Для Telegram DC задано `preferIp=prefer-ipv4`.
 Действующая ссылка `tg://proxy` сохранена в `TELEGRAM_PROXY_URL` для
 [уведомлений](notifications.md) и [страницы импорта](client-import.md).
 
