@@ -393,6 +393,16 @@ def localized_profile_name(node: VPNNode, uri: str, index: int) -> str:
     return f"{flag} {country} ({variant})"
 
 
+def alternate_profile_exact_label(config: dict, profile_key: str, port: int | None) -> str:
+    labels = config.get("alternate_profile_exact_labels", {})
+    if not isinstance(labels, dict):
+        return ""
+    label = labels.get(profile_key) if profile_key else None
+    if not label and port:
+        label = labels.get(str(port))
+    return label.strip() if isinstance(label, str) else ""
+
+
 def alternate_profile_name(
     node: VPNNode,
     node_config: VPNNodeConfig,
@@ -406,13 +416,9 @@ def alternate_profile_name(
     config = node_config.config if isinstance(node_config.config, dict) else {}
     labels = config.get("alternate_profile_labels", {})
     profile_key = clean_profile_name(link_name).upper()
-    exact_labels = config.get("alternate_profile_exact_labels", {})
-    if isinstance(exact_labels, dict):
-        exact_label = exact_labels.get(profile_key) if profile_key else None
-        if not exact_label and port:
-            exact_label = exact_labels.get(str(port))
-        if isinstance(exact_label, str) and exact_label.strip():
-            return exact_label.strip()
+    exact_label = alternate_profile_exact_label(config, profile_key, port)
+    if exact_label:
+        return exact_label
     label = labels.get(profile_key) if isinstance(labels, dict) and profile_key else None
     if not label:
         label = labels.get(variant) if isinstance(labels, dict) and variant else None
@@ -772,15 +778,17 @@ async def alternate_client_profiles(
     profiles = []
     seen_links = set()
     for node, node_config in result.all():
-        link_host = str(node_config.config.get("share_address") or "").lower().strip()
-        excluded_endpoints = node_config.config.get("alternate_profile_excluded_endpoints", [])
+        config = node_config.config
+        link_host = str(config.get("share_address") or "").lower().strip()
+        excluded_endpoints = config.get("alternate_profile_excluded_endpoints", [])
+        exact_labels_only = config.get("alternate_profile_exact_labels_only") is True
         link_variants = {
             ("tuic", 443, ""): "TUIC",
             ("tuic", 8444, ""): "TUIC",
             ("wireguard", 51820, ""): "WireGuard",
         }
         selected: list[tuple[str, str, int | None, str]] = []
-        if link_host and node_config.config.get("alternate_profile_links") is True:
+        if link_host and config.get("alternate_profile_links") is True:
             try:
                 panel = ThreeXUIClient(node_config.config.get("api_address"), timeout=8)
                 for link in await panel.get_client_links(f"vpn-{client.id}"):
@@ -809,8 +817,9 @@ async def alternate_client_profiles(
                     scheme = parsed.scheme.lower()
                     if isinstance(excluded_endpoints, list) and f"{scheme}:{link_port}" in excluded_endpoints:
                         continue
-                    security = parse_qs(parsed.query).get("security", [""])[0].lower()
                     link_name = clean_profile_name(unquote(parsed.fragment)).upper()
+                    if exact_labels_only and not alternate_profile_exact_label(config, link_name, link_port):
+                        continue
                     variant = profile_transport_variant(link, link_name)
                     if variant == "":
                         variant = link_variants.get((scheme, link_port, transport))
@@ -822,7 +831,7 @@ async def alternate_client_profiles(
             selected = [
                 item for item in selected if item[1] != "Reality"
             ]
-        elif node.id != client.node_id and not selected:
+        elif node.id != client.node_id and not selected and not exact_labels_only:
             fallback = build_client_uri(client, node, node_config.config)
             if fallback:
                 selected = [(fallback, "", None, "")]

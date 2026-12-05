@@ -257,22 +257,27 @@ def test_alternate_amnezia_profile_is_selected_by_embedded_ru_endpoint():
     assert profiles[0]["wireguard_config"] == config
 
 
-def test_self_alternate_only_publishes_all_reality_cascades():
+def test_self_alternate_only_publishes_named_cascades():
     node = SimpleNamespace(id=4, ip_address="203.0.113.42", region="RU|Россия", latency_ms=30)
     config_row = SimpleNamespace(config={
         "share_address": node.ip_address,
         "alternate_profile_links": True,
         "profiles_via_alternate_only": True,
+        "alternate_profile_exact_labels_only": True,
         "alternate_profile_exact_labels": {
             "BY-REALITY": "🇧🇾 Беларусь (TCP Reality)",
             "CH-REALITY": "🇨🇭 Швейцария (TCP Reality)",
+            "51827": "🇧🇾 Беларусь (WireGuard)",
         },
     })
     db = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [(node, config_row)])))
     client = SimpleNamespace(id=137, node_id=node.id, protocol="vless")
     links = [
+        "vless://id@203.0.113.42:443?security=reality&sni=ru.example#REALITY-vpn-137",
         "vless://id@203.0.113.42:443?security=reality&sni=by.example#BY-REALITY-vpn-137",
         "vless://id@203.0.113.42:443?security=reality&sni=ch.example#CH-REALITY-vpn-137",
+        "wireguard://private@203.0.113.42:51820#WireGuard-vpn-137",
+        "wireguard://private@203.0.113.42:51827#BY-WireGuard-vpn-137",
     ]
     with patch("app.api.routes.client.ThreeXUIClient") as panel, patch("app.api.routes.client.node_accepts_clients", return_value=True):
         panel.return_value.get_client_links = AsyncMock(return_value=links)
@@ -280,6 +285,7 @@ def test_self_alternate_only_publishes_all_reality_cascades():
     assert [profile["name"] for profile in profiles] == [
         "🇧🇾 Беларусь (TCP Reality)",
         "🇨🇭 Швейцария (TCP Reality)",
+        "🇧🇾 Беларусь (WireGuard)",
     ]
 
 
