@@ -109,6 +109,9 @@ class ThreeXUIClient:
 
     async def remove_vless_user(self, inbound_tag: str, email: str) -> None:
         self._inbound_id(inbound_tag)
+        await self.remove_client(email)
+
+    async def remove_client(self, email: str) -> None:
         try:
             await self._request(
                 "POST",
@@ -118,6 +121,32 @@ class ThreeXUIClient:
             if "not found" in str(exc).lower() or "does not exist" in str(exc).lower():
                 raise ThreeXUIClientNotFound(f"3x-ui client {email} is already absent") from exc
             raise
+
+    async def put_mtproto_user(
+        self, inbound_id: int, email: str, secret: str, expiry_time: int, *, enabled: bool = True
+    ) -> None:
+        """Create or renew a single named MTProto credential."""
+        inbound_id = self._inbound_id(str(inbound_id))
+        update_path = f"clients/update/{quote(email, safe='')}"
+        client = {
+            "email": email,
+            "secret": secret,
+            "expiryTime": expiry_time,
+            "enable": enabled,
+            "totalGB": 0,
+            "limitIp": 0,
+        }
+        try:
+            await self._request("POST", update_path, json=client)
+        except ThreeXUIError as exc:
+            message = str(exc).lower()
+            if "not found" not in message and "does not exist" not in message:
+                raise
+            if not enabled:
+                return
+            await self._request(
+                "POST", "clients/add", json={"client": client, "inboundIds": [inbound_id]}
+            )
 
     async def attach_client(self, email: str, inbound_ids: list[int]) -> None:
         """Attach an existing client to additional explicitly configured inbounds."""

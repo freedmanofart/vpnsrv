@@ -17,6 +17,7 @@ from app.db.models.payment import Payment
 from app.db.models.payment_method import PaymentMethod
 from app.db.models.plan import Plan
 from app.db.models.subscription import Subscription
+from app.db.models.telegram_proxy_subscription import TelegramProxySubscription
 from app.db.models.user import User
 from app.db.models.vpn_node import VPNNode
 from app.db.models.vpn_client import VPNClient
@@ -30,6 +31,7 @@ from app.services.email import (
     send_subscription_expiring,
 )
 from app.services.telegram_proxy import configured_telegram_proxy
+from app.services.telegram_proxy_subscriptions import TELEGRAM_PROXY_PRODUCT, subscription_proxy
 
 
 logger = logging.getLogger(__name__)
@@ -385,6 +387,11 @@ async def notify_payment_paid(db: AsyncSession, payment: Payment) -> None:
     user = await db.get(User, payment.user_id)
     plan = await db.get(Plan, payment.plan_id)
     subscription = await db.get(Subscription, payment.subscription_id) if payment.subscription_id else None
+    proxy_subscription = (
+        await db.get(TelegramProxySubscription, payment.telegram_proxy_subscription_id)
+        if payment.telegram_proxy_subscription_id else None
+    )
+    product_name = "Telegram Proxy" if plan and plan.product == TELEGRAM_PROXY_PRODUCT else "Freedom VPN"
     client = None
     if payment.subscription_id:
         client = await db.scalar(
@@ -394,25 +401,30 @@ async def notify_payment_paid(db: AsyncSession, payment: Payment) -> None:
             )
         )
     import_apps_url = _client_import_apps_url(client)
-    card = await _payment_card(db, payment, title="✅ Оплата Freedom VPN подтверждена")
+    card = await _payment_card(db, payment, title=f"✅ Оплата {product_name} подтверждена")
     await _send_telegram_message(db, card)
-    await _send_email(db, f"Оплата Freedom VPN подтверждена #{payment.id}", card)
+    await _send_email(db, f"Оплата {product_name} подтверждена #{payment.id}", card)
 
     client_notified = False
     if user is not None:
         plan_name = plan.name if plan else "Freedom VPN"
         lines = [
-            "✅ Оплата Freedom VPN подтверждена.",
+            f"✅ Оплата {product_name} подтверждена.",
             "",
-            f"Тариф: {plan_name}",
+            f"Тариф: {product_name} · {plan_name}" if proxy_subscription else f"Тариф: {plan_name}",
             f"Сумма: {payment.amount:g} {payment.currency}",
         ]
-        if subscription:
-            expiry = subscription.expires_at
+        access = proxy_subscription or subscription
+        if access:
+            expiry = access.expires_at
             if expiry.tzinfo is None:
                 expiry = expiry.replace(tzinfo=timezone.utc)
             lines.append(f"Действует до: {expiry.astimezone(timezone.utc):%Y-%m-%d %H:%M} UTC")
-        if import_apps_url:
+        if proxy_subscription:
+            proxy = subscription_proxy(proxy_subscription)
+            if proxy is not None:
+                lines.extend(["", "Подключить персональный Telegram Proxy:", proxy.web_url])
+        elif import_apps_url:
             lines.extend([
                 "",
                 "📲 Выбрать приложение для импорта:",
@@ -430,17 +442,22 @@ async def notify_payment_paid(db: AsyncSession, payment: Payment) -> None:
                     "Для подключения нажмите «Telegram Proxy» на странице импорта "
                     "или введите эти данные в настройках прокси Telegram.",
                 ])
+        renewal = f"?checkout=1&plan_id={payment.plan_id}#payment" if proxy_subscription else "?checkout=1#payment"
         lines.extend([
             "",
-            f"Продлить подписку: {_user_cabinet_url(user, '?checkout=1#payment')}",
+            f"Продлить подписку: {_user_cabinet_url(user, renewal)}",
             "",
-            "VPN-ключ и статус подписки доступны в web-кабинете.",
+            (
+                "Ключ Telegram Proxy и срок действия доступны в веб-кабинете."
+                if proxy_subscription
+                else "VPN-ключ и статус подписки доступны в web-кабинете."
+            ),
         ])
         client_text = "\n".join(lines)
         client_notified = await _send_client_telegram_message(user, client_text) or client_notified
         client_notified = await _send_client_email_message(
             user,
-            "Freedom VPN: оплата подтверждена",
+            f"{product_name}: оплата подтверждена",
             client_text,
         ) or client_notified
     await write_audit(

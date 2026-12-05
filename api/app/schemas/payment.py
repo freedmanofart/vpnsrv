@@ -59,6 +59,7 @@ class PaymentResponse(BaseModel):
     plan_id: int
     node_id: int | None
     subscription_id: int | None
+    telegram_proxy_subscription_id: int | None = None
     provider: str
     provider_payment_id: str | None
     amount: Decimal

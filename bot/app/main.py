@@ -395,7 +395,15 @@ def human_traffic(value: int | None) -> str:
 def subscription_text(data: dict) -> str:
     subscription = data.get("subscription")
     client = data.get("vpn_client")
+    proxies = "".join(
+        "\n\n✈️ <b>Telegram Proxy</b>"
+        f"\nДействует до: <code>{html.escape(str(item['expires_at']).replace('T', ' ').replace('+00:00', ''))} UTC</code>"
+        f'\n<a href="{html.escape(item["url"], quote=True)}">Подключить в Telegram</a>'
+        for item in data.get("telegram_proxies", [])
+    )
     if not subscription:
+        if proxies:
+            return "👤 <b>Управление подпиской</b>" + proxies
         return "👤 <b>Управление подпиской</b>\n\nУ вас пока нет активной подписки."
     active = subscription.get("status") == "active"
     days = math.ceil(float(subscription.get("days_remaining") or 0))
@@ -421,6 +429,7 @@ def subscription_text(data: dict) -> str:
         f"Осталось трафика: <b>{traffic_text}</b>\n"
         f"Одновременных подключений: <b>{connection_text}</b>\n"
         f"Действует до: <code>{expires_at} UTC</code>"
+        + proxies
     )
 
 
@@ -2461,6 +2470,9 @@ async def telegram_stars_successful_payment_handler(message: Message):
         if plan is None:
             plan = {"name": f"Тариф #{payment['plan_id']}"}
         status = await get_vpn_status(telegram_user.id)
+        if payment.get("telegram_proxy_subscription_id"):
+            await message.answer(subscription_text(status), reply_markup=main_menu(), parse_mode="HTML")
+            return
         subscription = status.get("subscription")
         if not subscription:
             raise RuntimeError("Subscription was not created")
@@ -2555,7 +2567,7 @@ async def manual_payment_receipt_handler(message: Message, state: FSMContext, bo
     )
     await state.clear()
     await message.answer(
-        f"✅ Чек по платежу #{data['payment_id']} получен. После проверки оператором VPN активируется автоматически.",
+        f"✅ Чек по платежу #{data['payment_id']} получен. После проверки оператором доступ активируется автоматически.",
         reply_markup=popup_menu(),
     )
 
@@ -2650,7 +2662,7 @@ async def pay_qr_handler(
             telegram_id
         )
 
-        if current_status.get("subscription"):
+        if plan.get("product") != "telegram_proxy" and current_status.get("subscription"):
             subscription = current_status["subscription"]
 
             if subscription.get("status") == "active":
@@ -2667,7 +2679,7 @@ async def pay_qr_handler(
         await show_screen(
             callback,
             "⏳ <b>Проверяем платёж...</b>\n\n"
-            "После подтверждения VPN активируется автоматически.",
+            "После подтверждения доступ активируется автоматически.",
             back_menu(),
         )
 
@@ -2677,6 +2689,12 @@ async def pay_qr_handler(
             node_id=node_id,
             idempotency_key=f"telegram:{callback.id}",
         )
+
+        if payment["status"] == "paid" and payment.get("telegram_proxy_subscription_id"):
+            status = await get_vpn_status(telegram_id)
+            await show_screen(callback, subscription_text(status), main_menu())
+            await callback.answer("Telegram Proxy активирован")
+            return
 
         if payment["status"] != "paid" or not payment.get("subscription_id"):
             await show_screen(

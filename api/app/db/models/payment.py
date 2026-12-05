@@ -70,6 +70,11 @@ class Payment(Base):
         index=True,
     )
 
+    telegram_proxy_subscription_id: Mapped[int | None] = mapped_column(
+        ForeignKey("telegram_proxy_subscriptions.id"),
+        index=True,
+    )
+
     client_type: Mapped[str] = mapped_column(
         String(32),
         nullable=False,

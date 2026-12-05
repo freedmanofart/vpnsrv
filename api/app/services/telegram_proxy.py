@@ -45,6 +45,10 @@ class TelegramProxy:
             {"server": self.server, "port": self.port, "secret": self.secret}
         )
 
+    @property
+    def web_url(self) -> str:
+        return "https://t.me/" + self.url.removeprefix("tg://")
+
 
 def configured_telegram_proxy() -> TelegramProxy | None:
     return TelegramProxy.from_url(settings.telegram_proxy_url.get_secret_value())

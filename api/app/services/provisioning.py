@@ -146,7 +146,7 @@ async def provision_subscription(
         raise ProvisioningNotFound("User not found")
 
     plan = await db.get(Plan, plan_id)
-    if plan is None or not plan.is_active:
+    if plan is None or not plan.is_active or plan.product not in (None, "vpn"):
         raise ProvisioningNotFound("Plan not found")
 
     existing_result = await db.execute(
@@ -264,6 +264,8 @@ async def renew_paid_subscription(
     panel_factory: Callable[..., ThreeXUIClient] = ThreeXUIClient,
 ) -> ProvisioningResult:
     """Extend a paid subscription without changing its VPN identity."""
+    if plan.product not in (None, "vpn"):
+        raise ProvisioningInvalid("Тариф Telegram Proxy оплачивается отдельно от VPN")
     _validate_profile(client_type, flow, fingerprint)
     now = datetime.now(timezone.utc)
     user = await db.get(User, subscription.user_id)

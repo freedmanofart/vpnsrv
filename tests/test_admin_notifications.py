@@ -132,7 +132,7 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
             email="user@example.com",
             telegram_id=123,
         )
-        plan = SimpleNamespace(name="Лайт 1 день")
+        plan = SimpleNamespace(name="Лайт 1 день", product="vpn")
         expires_at = datetime.now(timezone.utc) + timedelta(days=30)
         subscription = SimpleNamespace(expires_at=expires_at)
         client = SimpleNamespace(id=42, status="active", expires_at=expires_at)
@@ -141,6 +141,7 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
             user_id=user.id,
             plan_id=3,
             subscription_id=11,
+            telegram_proxy_subscription_id=None,
             amount=10,
             currency="RUB",
         )

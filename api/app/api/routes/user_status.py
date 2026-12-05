@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,6 +13,7 @@ from app.db.models.vpn_node_config import VPNNodeConfig
 from app.db.session import get_db
 from app.core.security import require_api_access
 from app.services.threexui import ThreeXUIClient, ThreeXUIError
+from app.services.telegram_proxy_subscriptions import active_proxy_subscriptions, subscription_proxy
 
 
 router = APIRouter(
@@ -25,8 +26,10 @@ router = APIRouter(
 @router.get("/{telegram_id}/vpn-status")
 async def get_vpn_status(
     telegram_id: int,
+    response: Response,
     db: AsyncSession = Depends(get_db),
 ):
+    response.headers["Cache-Control"] = "no-store"
     # -----------------------------------------------------
     # User
     # -----------------------------------------------------
@@ -44,6 +47,12 @@ async def get_vpn_status(
             status_code=404,
             detail="User not found",
         )
+
+    proxies = [
+        {"expires_at": sub.expires_at, "url": proxy.web_url}
+        for sub in await active_proxy_subscriptions(db, user.id)
+        if (proxy := subscription_proxy(sub)) is not None
+    ]
 
     # -----------------------------------------------------
     # Subscription
@@ -65,6 +74,7 @@ async def get_vpn_status(
             "telegram_id": user.telegram_id,
             "subscription": None,
             "vpn_client": None,
+            "telegram_proxies": proxies,
         }
 
     # -----------------------------------------------------
@@ -120,6 +130,7 @@ async def get_vpn_status(
     return {
         "user_id": user.id,
         "telegram_id": user.telegram_id,
+        "telegram_proxies": proxies,
         "subscription": {
             "id": subscription.id,
             "status": (

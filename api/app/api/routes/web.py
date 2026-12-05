@@ -41,6 +41,7 @@ from app.db.models.plan_package import PlanPackage
 from app.db.models.payment import Payment
 from app.db.models.payment_method import PaymentMethod
 from app.db.models.subscription import Subscription
+from app.db.models.telegram_proxy_subscription import TelegramProxySubscription
 from app.db.models.user import User
 from app.db.models.vpn_client import VPNClient
 from app.db.models.vpn_node import VPNNode
@@ -49,6 +50,7 @@ from app.db.session import get_db
 from app.services.email import EmailDeliveryError, send_cabinet_code
 from app.services.payments import PaymentError, create_payment
 from app.services.platega import PlategaError, create_platega_payment, is_platega_method
+from app.services.telegram_proxy_subscriptions import TELEGRAM_PROXY_PRODUCT, active_proxy_subscriptions, subscription_proxy
 from app.services.notifications import notify_payment_created, notify_payment_receipt
 from app.schemas.payment import PaymentCreate
 from app.core.security import hash_password, require_api_access, verify_password
@@ -280,12 +282,17 @@ def _plan_cards(plans: list[Plan], packages: list[PlanPackage] | None = None) ->
         description = _package_description(package) if package else " · ".join(TIER_META[tier][1:])
         devices = "без ограничений" if not plan.max_connections else str(plan.max_connections)
         traffic = "без ограничений" if not plan.traffic_limit_gb else f"{plan.traffic_limit_gb} ГБ"
+        features = (
+            "<li>Персональный ключ для Telegram</li><li>Безлимитный трафик</li>"
+            if plan.product == TELEGRAM_PROXY_PRODUCT
+            else f"<li>До {devices} одновременных подключений</li><li>{traffic} трафика</li><li>Все поддерживаемые устройства</li>"
+        )
         featured = package.code == "standard" if package else tier == "standard"
         cards.append(
             f'<article class="plan {"featured" if featured else ""}"><span class="pill">{html.escape(title)}</span>'
             f'<p class="plan-copy">{html.escape(description)}</p>'
             f'<div class="price">{html.escape(_format_money(plan.price, plan.currency))} <small>/ {plan.duration_days} дн.</small></div>'
-            f'<ul><li>До {devices} одновременных подключений</li><li>{traffic} трафика</li><li>Все поддерживаемые устройства</li></ul>'
+            f'<ul>{features}</ul>'
             f'<button class="button primary" data-plan="{plan.id}">Выбрать</button></article>'
         )
     return "".join(cards) or '<p class="muted">Публичные тарифы временно недоступны.</p>'
@@ -630,6 +637,7 @@ async def _merge_web_user_into_telegram_user(db: AsyncSession, web_user: User, t
         CabinetAccessToken,
         CabinetLoginCode,
         Subscription,
+        TelegramProxySubscription,
         VPNClient,
         Payment,
         ClientDevice,
@@ -1109,6 +1117,14 @@ async def cabinet(
     server_flag, server_name = _server_label(node)
     tariff_selector = _tier_selector(public_plans, packages)
     key_block = '<p class="muted">Ключ появится после подтверждения оплаты и выдачи подписки.</p>'
+    proxy_cards = "".join(
+        '<section class="cabinet-card"><h2>Telegram Proxy</h2>'
+        f'<p>Действует до {sub.expires_at:%Y-%m-%d %H:%M} UTC</p>'
+        f'<a class="button" href="{html.escape(proxy.web_url, quote=True)}" rel="noreferrer">Подключить в Telegram</a>'
+        '</section>'
+        for sub in await active_proxy_subscriptions(db, user.id)
+        if (proxy := subscription_proxy(sub)) is not None
+    )
     if vpn_uri:
         selected_uri = vpn_profiles[0]["config"] if vpn_profiles else vpn_uri
         scheme = selected_uri.partition("://")[0] or "vpn"
@@ -1161,6 +1177,7 @@ async def cabinet(
 <div id="payment-panel" role="tabpanel" aria-labelledby="payment-tab" data-renew-panel="payment"><div class="payment-method-control"><button class="payment-picker" id="payment-picker" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="payment-method-menu" onclick="toggleMethodMenu()"><span class="payment-method-icon" id="payment-method-icon" data-kind="qr" aria-hidden="true"><svg class="method-icon icon-qr" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h3v3h-3zM18 14h3v7h-3zM14 18h3v3h-3z"></path><path class="qr-cut" d="M5 5h3v3H5zM16 5h3v3h-3zM5 16h3v3H5z"></path></svg><svg class="method-icon icon-card" viewBox="0 0 24 24"><rect x="2.5" y="5" width="19" height="14" rx="2.5"></rect><path d="M3 9h18"></path></svg><span class="method-icon icon-crypto">₿</span></span><span class="payment-method-copy"><small>Способ оплаты</small><strong id="payment-method-name">Способ оплаты</strong><span id="payment-method-hint">Нажмите, чтобы выбрать</span></span><span class="payment-check" aria-hidden="true">✓</span><span class="payment-chevron" aria-hidden="true">›</span></button><fieldset class="method-menu" id="payment-method-menu" hidden><legend class="sr-only">Способ оплаты</legend>{method_radios or '<p class="muted">Способы оплаты временно недоступны.</p>'}</fieldset></div><div class="renew-order"><div><small>Тариф</small><strong id="renew-plan-name">—</strong></div><div class="renew-amount"><small>К оплате</small><strong id="renew-amount">—</strong></div></div><button class="pay-button" id="pay-button" type="button" onclick="openPayment()">Оплатить</button></div>
 <div id="tariffs-panel" role="tabpanel" aria-labelledby="tariffs-tab" data-renew-panel="tariffs" hidden><div class="inline-tariffs">{tariff_selector or '<p class="muted">Тарифы временно недоступны.</p>'}</div><p class="tariff-help">Выберите пакет и срок — сумма обновится автоматически.</p></div></section>
 <section class="cabinet-card connection-card"><h2>Подключение</h2>{key_block}<p class="server-line"><span id="vpn-server-flag" aria-hidden="true">{server_flag}</span> Сервер: <b id="vpn-server-name">{html.escape(server_name)}</b></p></section>
+{proxy_cards}
 <section class="cabinet-card apps-card"><h2>Скачать приложение</h2><div class="app-grid"><a class="app-button" href="https://github.com/INCY-DEV/incy-platforms/releases/latest/download/incy-windows-setup.exe"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h8v8H3zM13 3h8v9h-8zM3 14h8v7H3zM13 14h8v8h-8z"></path></svg>Windows</a><a class="app-button" href="https://github.com/INCY-DEV/incy-platforms/releases/latest/download/incy-macos-arm64.dmg"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="12" rx="2"></rect><path d="M2 19h20"></path></svg>macOS</a><a class="app-button" data-native-store href="https://play.google.com/store/apps/details?id=llc.itdev.incy" target="_blank" rel="noopener noreferrer"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 9h10v9H7zM9 5 7 2M15 5l2-3M5 10v6M19 10v6M9 18v4M15 18v4"></path><circle cx="10" cy="8" r=".7"></circle><circle cx="14" cy="8" r=".7"></circle></svg>Android</a><a class="app-button" data-native-store href="https://apps.apple.com/ru/app/incy/id6756943388" target="_blank" rel="noopener noreferrer"><svg class="app-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2" width="10" height="20" rx="2.5"></rect><path d="M10 5h4M11 19h2"></path></svg>iOS</a></div></section>
 <section class="cabinet-card payments-card"><h2>Последние платежи</h2><div class="payment-list">{payment_rows}</div></section>
 <section class="cabinet-card password-card"><h2>Пароль для входа</h2><p class="muted">Задайте или смените пароль для входа в кабинет без кода из письма.</p><div class="password-form"><label class="sr-only" for="cabinet-password">Новый пароль</label><input id="cabinet-password" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="Новый пароль — не менее 8 символов"><button class="button primary" type="button" onclick="saveCabinetPassword()">Сохранить пароль</button></div><p id="password-result"></p></section>

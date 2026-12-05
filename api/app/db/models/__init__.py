@@ -6,6 +6,7 @@ from app.db.models.promo_code import PromoCode
 from app.db.models.payment import Payment, PaymentEvent
 from app.db.models.payment_method import PaymentMethod
 from app.db.models.subscription import Subscription
+from app.db.models.telegram_proxy_subscription import TelegramProxySubscription
 from app.db.models.vpn_node import VPNNode
 from app.db.models.vpn_node_config import VPNNodeConfig
 from app.db.models.vpn_client import VPNClient
@@ -31,6 +32,7 @@ __all__ = [
     "PaymentEvent",
     "PaymentMethod",
     "Subscription",
+    "TelegramProxySubscription",
     "VPNNode",
     "VPNNodeConfig",
     "VPNClient",
