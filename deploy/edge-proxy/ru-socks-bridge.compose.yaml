@@ -1,0 +1,15 @@
+name: freedomvpn-mtg-bridge
+
+services:
+  socks5-bridge:
+    build:
+      context: ./socks-bridge
+      network: host
+    network_mode: host
+    command:
+      - TCP-LISTEN:34197,bind=100.83.148.98,reuseaddr,fork,range=${EDGE_TAILSCALE_IP}/32
+      - TCP:127.0.0.1:34197
+    restart: unless-stopped
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true

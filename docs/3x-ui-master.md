@@ -1,17 +1,18 @@
-# 3x-ui master и child-ноды
+# Главная и дочерние ноды 3x-ui
 
 ## Текущая схема
 
 - основной сервер запускает 3x-ui как master;
 - удалённые 3x-ui подключаются к master как child nodes;
 - VPN API обращается только к REST API master;
-- приложение выдаёт один тип ключа: VLESS Reality xHTTP без flow;
-- Xray, node-agent и Xray gRPC в этом репозитории отсутствуют.
+- VPN API хранит один основной inbound для provisioning клиента;
+- дополнительные протоколы того же клиента подключаются к child inbound'ам через
+  `kit_inbound_ids` и публикуются в KIT-подписке.
 
-В VPN Admin сейчас используется одна тестовая локация — `sweden`, регион
-`SE|Швеция`. Исторические логические ноды отключены: они остаются в PostgreSQL
-для связности старых подписок и аудита, но не возвращаются через `/vpn/nodes` и
-не показываются в Telegram.
+Продукционные страны, каскадные выходы и список профилей меняются вместе с
+состоянием master/child и настройками VPN API. Исторические статусы и старые
+инструкции не подтверждают текущее состояние серверов. Целевая схема RU-входа и
+каскадных профилей описана в [`cascade-profile-routing.md`](cascade-profile-routing.md).
 
 ## Токены
 
@@ -35,7 +36,7 @@ THREEXUI_VERIFY_TLS=true
 полноадминистративными, не публикуйте API панели и ограничьте источник запросов
 сетевыми правилами.
 
-## Адреса панели и inbound
+## Адреса панели и входящие подключения
 
 Не смешивайте два разных соединения:
 
@@ -50,28 +51,32 @@ path панели никогда не включается в VLESS URI. Пор�
 Режим `skip` допустим только для краткой диагностики. Закрытый base path,
 токены и Reality private key не фиксируются в Git.
 
-## Связь master с child
+## Связь главной и дочерней нод
 
-Master подключается к child только по внешнему HTTPS-адресу. Сертификат должен
-быть действителен, его цепочка должна быть доверена master, а DNS-имя —
-совпадать с сертификатом. Приватные адреса нод и оверлейные VPN-сети в текущей
-схеме не используются. Для рабочей ноды задавайте `allowPrivateAddress=false` и
-`tlsVerifyMode=system`.
+Master подключается к дочерним нодам по HTTPS с проверкой сертификата
+(`tlsVerifyMode=verify`). Рабочие адреса управления в главной панели:
+
+| Нода | HTTPS-адрес управления | `allowPrivateAddress` |
+|---|---|---|
+| RU (ID 8) | `153.51.36.122:2053` | `false` |
+
+Публичные адреса VPN-профилей настраиваются отдельно в разделе «Хосты».
+Закрытый путь каждой панели и API-токен берутся из её рабочей конфигурации.
 
 Проверка выполняется из master:
 
 ```bash
-curl -vk --max-time 10 https://<child-host>:<panel-port>/<base-path>/panel/api/server/status
+curl -v --max-time 10 https://<child-host>:<panel-port>/<base-path>/panel/api/server/status
 ```
 
 Коды `401`/`403` подтверждают сетевую доступность. `404` обычно означает
 неверный base path, `EOF` — ошибку listener/reverse proxy, timeout — отсутствие
 внешнего маршрута или недоступный порт.
 
-## SSL на IP child-ноды
+## SSL на IP дочерней ноды
 
-Если child-панель опубликована по IP, 3x-ui использует short-lived
-Let's Encrypt certificate for IP Address. Такой сертификат живёт примерно 6
+Если панель дочерней ноды опубликована по IP, 3x-ui использует короткоживущий
+сертификат Let's Encrypt для IP-адреса. Такой сертификат действует примерно 6
 дней, поэтому его нужно регулярно перевыпускать и переустанавливать в пути
 панели:
 
@@ -87,29 +92,36 @@ openssl x509 -in /root/cert/ip/fullchain.pem -noout -subject -issuer -dates
 systemctl status x-ui --no-pager
 ```
 
-Автоматический renew выполняет node-скрипт:
+Автоматический renew выполняет node-скрипт. На каждой ноде задайте её IP и
+фактический каталог сертификата в `/etc/sysconfig/vpn-3xui-ip-cert-renew`;
+systemd timer проверяет сертификат каждые 2 дня и обновляет его, когда до срока
+ действия остаётся не больше 3 дней:
 
 ```bash
-sudo THREEXUI_IP_CERT_ADDRESS=89.127.212.239 \
+sudo THREEXUI_IP_CERT_ADDRESS=153.51.36.122 \
   /usr/local/sbin/renew_3xui_ip_cert.sh
 ```
 
-Скрипт делает то же, что успешный пункт меню 3x-ui
-`SSL Certificate` → `Get SSL for IP Address` → `Force Renew`:
+Скрипт проверяет срок сертификата и обновляет его только при остатке не более
+3 дней. Более ранний запуск завершается без ACME-заказа и без перезапуска
+слушателей:
 
-1. вызывает `acme.sh --renew -d <ip> --ecc --force`, а если сертификат ещё не
-   выпускался — делает первичный `--issue --standalone`;
-2. устанавливает cert/key в `/root/cert/ip/`;
-3. перезапускает `x-ui`;
-4. пытается прописать эти пути в настройках панели и subscription-сервера;
-5. печатает `notBefore/notAfter` для быстрой проверки.
+1. использует профиль Let’s Encrypt `shortlived` (обязателен для IP SAN, срок
+   сертификата около 160 часов), а если сертификата ещё нет — выполняет
+   первичный `--issue --standalone`;
+2. устанавливает cert/key в настроенный каталог (по умолчанию `/root/cert/ip/`);
+3. выполняет заданный `THREEXUI_IP_CERT_RELOAD_CMD`, обычно перезапускает
+   `x-ui` и перечитывает Nginx;
+4. печатает `notBefore/notAfter` для быстрой проверки.
 
-Для запуска каждые 5 дней установите скрипт и готовые unit/timer на child-ноду:
+Для проверки каждые 2 дня установите скрипт и готовые unit/timer на child-ноду:
 
 ```bash
 install -m 0755 deploy/node/renew_3xui_ip_cert.sh /usr/local/sbin/renew_3xui_ip_cert.sh
 cp deploy/systemd/vpn-3xui-ip-cert-renew.service /etc/systemd/system/
 cp deploy/systemd/vpn-3xui-ip-cert-renew.timer /etc/systemd/system/
+printf '%s\n' 'THREEXUI_IP_CERT_ADDRESS=<node-ip>' 'THREEXUI_IP_CERT_DIR=/root/cert/ip' > /etc/sysconfig/vpn-3xui-ip-cert-renew
+chmod 0600 /etc/sysconfig/vpn-3xui-ip-cert-renew
 systemctl daemon-reload
 systemctl enable --now vpn-3xui-ip-cert-renew.timer
 systemctl list-timers vpn-3xui-ip-cert-renew.timer --all
@@ -126,21 +138,35 @@ systemctl list-timers vpn-3xui-ip-cert-renew.timer --all
 journalctl -u vpn-3xui-ip-cert-renew.service -n 100 --no-pager
 ```
 
-## Inbound и логическая нода
+## Основные и дополнительные входящие подключения
 
-После успешного Probe создайте или импортируйте VLESS Reality xHTTP inbound и
-назначьте его child. Для VPN Admin требуются:
+После успешного Probe создайте или импортируйте основной inbound и назначьте его
+child. Для базового профиля VPN Admin требуются:
 
 - числовой inbound ID;
 - публичные host и port;
 - Reality SNI, public key, short ID и spiderX;
-- VLESS ML-KEM encryption из inbound;
+- VLESS encryption из inbound;
 - xHTTP path, mode, host и диапазон padding.
 
-Регистрация выполняется скриптом из
+Для дополнительных вариантов создаются отдельные child-assigned inbound'ы. Все
+они должны содержать клиента с тем же UUID и email `vpn-<client_id>`. Добавьте их
+числовые IDs в `kit_inbound_ids`, затем выполните reconciliation активных
+клиентов. `kit_subscription_all_clients=true` включает выдачу KIT-подписки всем
+клиентам этой логической ноды; иначе используйте `kit_subscription_client_ids`.
+KIT-ссылка считается доступной только когда панель возвращает минимум два
+inbound'а для клиента.
+
+Профили должны создаваться на master с назначением child. Не редактируйте только
+child config: следующая синхронизация master перезапишет локальное состояние.
+Для нескольких TCP-профилей на одном публичном 443 нужен SNI-мультиплексор на
+child, уникальные SNI и свободные loopback-порты. Публичный адрес и порт должны
+быть одинаково отражены в host groups 3x-ui, подписке и проверках.
+
+Регистрация новой дочерней ноды выполняется скриптом из
 [`add-3x-ui-node.md`](add-3x-ui-node.md).
 
-## Локальный API master
+## Локальный API главной ноды
 
 Если master слушает только loopback, API-контейнер использует локальный proxy
 `vpn-threexui-proxy.service`. Он связывает адрес Docker bridge с loopback-портом
@@ -151,7 +177,7 @@ docker inspect vpn-api --format '{{range .NetworkSettings.Networks}}{{.Gateway}}
 sudo systemctl status vpn-threexui-proxy.service --no-pager
 ```
 
-Proxy работает независимо от процесса x-ui и остаётся на Docker bridge во время
+Прокси работает независимо от процесса x-ui и остаётся на Docker bridge во время
 перезапуска панели. Это важно, потому что команда `x-ui restart` может выполнять
 отдельные stop/start и не перезапускает зависимые systemd units. Если 3x-ui
 online, но создание клиента возвращает `All connection attempts failed`,
@@ -167,11 +193,37 @@ ss -lntp | grep 41026
 порта 3x-ui требует синхронно обновить обе стороны `ExecStart` и `api_address`
 логической ноды.
 
-## SSH proxy для операторского доступа к панели
+## HTTPS-доступ к панели через RU-ноду
 
-Панель master 3x-ui не должна торчать наружу как публичный HTTP-сервис. Для
-ручной проверки клиентов, inbound и child-нод оператор открывает локальный
-SSH-туннель:
+Операторская панель master 3x-ui доступна через HTTPS relay российской ноды:
+`https://153.51.36.122/<private-3x-ui-base-path>/panel/clients`.
+Вход выполняется логином и паролем 3x-ui. Этот маршрут не меняет сайт,
+веб-кабинет или операторскую админку VPN-сервиса по адресу `/admin`.
+
+RU Nginx принимает HTTPS на общем IP и передаёт запросы панели мастеру через
+Tailscale. На master отдельный `socat` listener привязан к Tailscale IP,
+слушает порт `41027` и принимает соединения только от RU-ноды. Панель 3x-ui
+по-прежнему слушает `127.0.0.1:41026`; публичный интерфейс панели напрямую не
+открывается.
+
+Приватный base path не помещается в Git. Он хранится в root-only Nginx include
+на RU-ноде. При повторном развёртывании задайте `THREEXUI_BASE_PATH`:
+
+```bash
+sudo env THREEXUI_BASE_PATH='<private-3x-ui-base-path>' \
+  ./configure_freedomvpn_ip_cabinet.sh
+```
+
+Tailnet listener на master устанавливается и включается при загрузке:
+
+```bash
+install -o root -g root -m 0644 deploy/systemd/vpn-threexui-tailnet-proxy.service \
+  /etc/systemd/system/vpn-threexui-tailnet-proxy.service
+systemctl daemon-reload
+systemctl enable --now vpn-threexui-tailnet-proxy.service
+```
+
+Резервный SSH-туннель для диагностики:
 
 ```bash
 ssh -L 2222:127.0.0.1:41026 root@freedomvpn
@@ -184,21 +236,7 @@ ssh -L 2222:127.0.0.1:41026 root@freedomvpn
 http://localhost:2222/<private-3x-ui-base-path>/panel/clients
 ```
 
-Как это работает:
-
-1. браузер подключается к `localhost:2222` на вашей машине;
-2. SSH шифрует соединение до сервера `freedomvpn`;
-3. сервер подключается к своему `127.0.0.1:41026`, где слушает 3x-ui;
-4. панель видна только внутри SSH-сессии, без публикации порта в интернет.
-
-Зачем нужен такой proxy:
-
-- закрывает 3x-ui от внешнего сканирования;
-- оставляет web base path панели приватным;
-- не требует отдельного HTTPS/reverse proxy для панели;
-- позволяет открывать master и похожие ноды, которые доступны только через SSH.
-
-Проверка туннеля:
+Проверка резервного туннеля:
 
 ```bash
 curl -I http://localhost:2222/<private-3x-ui-base-path>/panel/clients
@@ -216,8 +254,8 @@ ssh -L 2223:127.0.0.1:41026 root@freedomvpn
 http://localhost:2223/<private-3x-ui-base-path>/panel/clients
 ```
 
-Важно: `localhost:2222` — это адрес на операторской машине, а не на сервере.
-Ссылка работает только пока SSH-команда запущена.
+Важно: `localhost:2222` — это адрес на операторской машине. Туннель работает
+только пока запущена SSH-команда.
 
 После изменения токена или адреса:
 

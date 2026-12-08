@@ -38,6 +38,8 @@ class Plan(Base):
         nullable=False,
     )
 
+    product: Mapped[str] = mapped_column(String(32), nullable=False, default="vpn", server_default="vpn")
+
     max_connections: Mapped[int] = mapped_column(
         Integer,
         nullable=False,

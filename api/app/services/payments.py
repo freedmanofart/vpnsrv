@@ -27,6 +27,7 @@ from app.services.provisioning import (
     renew_paid_subscription,
 )
 from app.services.threexui import ThreeXUIClient
+from app.services.telegram_proxy_subscriptions import TELEGRAM_PROXY_PRODUCT, proxy_gateway, update_proxy_access
 from app.services.payment_providers import get_payment_provider
 from app.services.vpn_expiration import revoke_vpn_client
 
@@ -101,6 +102,21 @@ async def _payment_for_duplicate_event(
     return await db.get(Payment, event.payment_id)
 
 
+async def checkout_node(db: AsyncSession, plan: Plan, node_id: int) -> VPNNode:
+    if plan.product == TELEGRAM_PROXY_PRODUCT:
+        try:
+            node, _ = await proxy_gateway(db)
+        except ProvisioningInvalid as exc:
+            raise PaymentInvalidTransition(str(exc)) from exc
+        return node
+    node = await db.get(VPNNode, node_id)
+    if node is None:
+        raise PaymentNotFound("VPN node not found")
+    if node.status != "active":
+        raise PaymentInvalidTransition("VPN node is not active")
+    return node
+
+
 async def create_payment(
     db: AsyncSession,
     data: PaymentCreate,
@@ -116,22 +132,18 @@ async def create_payment(
 
     user = await db.get(User, data.user_id)
     plan = await db.get(Plan, data.plan_id)
-    node = await db.get(VPNNode, data.node_id)
     if user is None:
         raise PaymentNotFound("User not found")
     if plan is None or not plan.is_active:
         raise PaymentNotFound("Plan not found")
-    if node is None:
-        raise PaymentNotFound("VPN node not found")
-    if node.status != "active":
-        raise PaymentInvalidTransition("VPN node is not active")
+    node = await checkout_node(db, plan, data.node_id)
 
     adapter = get_payment_provider(provider)
     provider_payment = await adapter.create(idempotency_key=data.idempotency_key)
     payment = Payment(
         user_id=data.user_id,
         plan_id=data.plan_id,
-        node_id=data.node_id,
+        node_id=node.id,
         provider=provider,
         provider_payment_id=provider_payment.provider_payment_id,
         idempotency_key=data.idempotency_key,
@@ -141,7 +153,10 @@ async def create_payment(
         client_type=data.client_type,
         flow=data.flow,
         fingerprint=data.fingerprint,
-        details=provider_payment.details,
+        details={
+            **(provider_payment.details or {}),
+            **({"proxy_duration_days": plan.duration_days} if plan.product == TELEGRAM_PROXY_PRODUCT else {}),
+        },
     )
     db.add(payment)
     try:
@@ -232,28 +247,53 @@ async def process_payment_event(
 
     now = occurred_at or datetime.now(timezone.utc)
     provisioning: ProvisioningResult | None = None
-    if target_status == "paid" and payment.subscription_id is None:
+    proxy_change = None
+    needs_access = target_status == "paid" and payment.subscription_id is None and payment.telegram_proxy_subscription_id is None
+    proxy_refund = target_status == "refunded" and payment.telegram_proxy_subscription_id is not None
+    plan = await db.get(Plan, payment.plan_id) if needs_access or proxy_refund else None
+    if (needs_access and plan is not None and plan.product == TELEGRAM_PROXY_PRODUCT) or proxy_refund:
+        try:
+            if plan is None:
+                raise ProvisioningNotFound("Plan not found")
+            proxy_change = await update_proxy_access(
+                db, payment, plan, now, refund=proxy_refund, panel_factory=panel_factory
+            )
+        except ProvisioningNotFound as exc:
+            await db.rollback()
+            raise PaymentNotFound(str(exc)) from exc
+        except ProvisioningInvalid as exc:
+            await db.rollback()
+            raise PaymentInvalidTransition(str(exc)) from exc
+        except ProvisioningError as exc:
+            await db.rollback()
+            raise PaymentProvisioningError(str(exc)) from exc
+        payment.telegram_proxy_subscription_id = proxy_change.subscription.id
+    elif needs_access:
         if payment.node_id is None:
             await db.rollback()
             raise PaymentInvalidTransition("Payment has no VPN node")
         try:
-            active = (
+            renewable = (
                 await db.execute(
                     select(Subscription)
                     .where(
                         Subscription.user_id == payment.user_id,
-                        Subscription.status == "active",
+                        Subscription.status.in_(("active", "expired")),
+                    )
+                    .order_by(
+                        (Subscription.status == "active").desc(),
+                        Subscription.expires_at.desc(),
+                        Subscription.id.desc(),
                     )
                     .with_for_update()
                 )
-            ).scalar_one_or_none()
-            if active is not None:
-                plan = await db.get(Plan, payment.plan_id)
+            ).scalars().first()
+            if renewable is not None:
                 if plan is None:
                     raise ProvisioningNotFound("Plan not found")
                 provisioning = await renew_paid_subscription(
                     db,
-                    subscription=active,
+                    subscription=renewable,
                     plan=plan,
                     node_id=payment.node_id,
                     client_type=payment.client_type,
@@ -322,7 +362,10 @@ async def process_payment_event(
             subscription.status = "cancelled"
 
     payment.status = target_status
+    proxy_duration = (payment.details or {}).get("proxy_duration_days")
     payment.details = _merge_payment_details(payment.details, payload.get("details", {}))
+    if proxy_duration is not None:
+        payment.details = {**payment.details, "proxy_duration_days": proxy_duration}
     if target_status == "paid":
         payment.paid_at = now
     elif target_status == "failed":
@@ -333,8 +376,8 @@ async def process_payment_event(
         payment.refunded_at = now
 
     try:
-        if provisioning is not None:
-            await commit_provisioning(db, provisioning)
+        if provisioning is not None or proxy_change is not None:
+            await commit_provisioning(db, provisioning or proxy_change)
         else:
             await db.commit()
     except IntegrityError:
@@ -347,7 +390,7 @@ async def process_payment_event(
         if payment is None:
             raise
     await db.refresh(payment)
-    if target_status == "paid":
+    if target_status == "paid" and payment.subscription_id is not None:
         await apply_referral_reward(db, payment)
     return payment
 

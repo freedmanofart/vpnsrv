@@ -6,6 +6,8 @@ from unittest import IsolatedAsyncioTestCase, TestCase
 from unittest.mock import AsyncMock, patch
 from datetime import datetime, timedelta, timezone
 
+from pydantic import SecretStr
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "api"))
@@ -124,13 +126,13 @@ class ProviderCodeNotificationTests(IsolatedAsyncioTestCase):
 
 
 class PaidNotificationTests(IsolatedAsyncioTestCase):
-    async def test_paid_client_notifications_include_incy_import_link_and_comment(self) -> None:
+    async def test_paid_client_notifications_include_one_app_picker_link(self) -> None:
         user = SimpleNamespace(
             id=7,
             email="user@example.com",
             telegram_id=123,
         )
-        plan = SimpleNamespace(name="Лайт 1 день")
+        plan = SimpleNamespace(name="Лайт 1 день", product="vpn")
         expires_at = datetime.now(timezone.utc) + timedelta(days=30)
         subscription = SimpleNamespace(expires_at=expires_at)
         client = SimpleNamespace(id=42, status="active", expires_at=expires_at)
@@ -139,6 +141,7 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
             user_id=user.id,
             plan_id=3,
             subscription_id=11,
+            telegram_proxy_subscription_id=None,
             amount=10,
             currency="RUB",
         )
@@ -157,21 +160,37 @@ class PaidNotificationTests(IsolatedAsyncioTestCase):
                 return client
 
         with (
+            patch.object(
+                notifications.settings, "telegram_proxy_url",
+                SecretStr("tg://proxy?server=proxy.example&port=10445&secret=example-secret"),
+            ),
             patch.object(notifications, "_payment_paid_notification_was_sent", new=AsyncMock(return_value=False)),
             patch.object(notifications, "_payment_card", new=AsyncMock(return_value="admin-card")),
             patch.object(notifications, "_send_telegram_message", new=AsyncMock()),
             patch.object(notifications, "_send_email", new=AsyncMock()),
             patch.object(notifications, "_send_client_telegram_message", new=AsyncMock(return_value=True)) as send_message,
             patch.object(notifications, "_send_client_email_message", new=AsyncMock(return_value=True)) as send_email,
-            patch("app.services.provider_codes.issue_provider_code", new=AsyncMock(side_effect=RuntimeError("skip"))),
             patch.object(notifications, "write_audit", new=AsyncMock()),
         ):
             await notifications.notify_payment_paid(FakeDB(), payment)
 
         telegram_text = send_message.await_args.args[1]
         email_text = send_email.await_args.args[2]
+        self.assertEqual(telegram_text, email_text)
         for text in (telegram_text, email_text):
-            self.assertIn("/v1/client/import/", text)
-            self.assertIn("Импортировать конфигурацию в INCY", text)
-            self.assertIn("Откройте ссылку на устройстве с установленным INCY", text)
-            self.assertIn("Из-за блокировок РКН", text)
+            self.assertEqual(1, text.count("/v1/client/import-apps/"))
+            self.assertIn("Выбрать приложение для импорта:", text)
+            self.assertIn(f"Действует до: {expires_at:%Y-%m-%d %H:%M} UTC", text)
+            self.assertNotIn("+00:00 UTC", text)
+            self.assertNotIn("/v1/client/import/", text)
+            self.assertNotIn("/v1/client/freevpn-import/", text)
+            self.assertNotIn("/v1/client/amnezia-import/", text)
+            self.assertNotIn("/v1/client/v2raytun-import/", text)
+            self.assertNotIn("Импортировать конфигурацию в Freedom VPN", text)
+            self.assertNotIn("Подключение приложения", text)
+            self.assertNotIn("Из-за блокировок РКН", text)
+            self.assertNotIn("Web-кабинет:", text)
+            self.assertIn("Telegram Proxy (MTProto)", text)
+            self.assertIn("Сервер: proxy.example\nПорт: 10445\nСекрет: example-secret", text)
+            self.assertNotIn("tg://proxy?", text)
+            self.assertIn("Продлить подписку:", text)

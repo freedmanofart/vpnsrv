@@ -1,6 +1,6 @@
 # Обслуживание
 
-## Состав production
+## Состав рабочей среды
 
 ```text
 postgres
@@ -15,6 +15,36 @@ VPN находятся только в отдельной БД `vpn`.
 Актуальная схема таблиц, связи и безопасные команды диагностики описаны в
 [`database-reference.md`](database-reference.md).
 
+## Рабочие каталоги и место для резервных копий
+
+Рабочие файлы сервера собраны под `/home/freedman/projects`:
+
+```text
+/home/freedman/projects/
+├── freedomvpn/
+│   ├── android-client/
+│   │   ├── repo/
+│   │   ├── packages/
+│   │   ├── toolchains/
+│   │   ├── build/
+│   │   └── artifacts/
+│   ├── repos/vpn-service -> /home/freedman/vpn-service
+│   ├── worktrees/vpn-service-incy-deploy -> /home/freedman/vpn-service-incy-deploy
+│   ├── archives/
+│   └── operations/openclaw-freedomvpn -> /opt/openclaw-freedomvpn
+└── backup/                         # отдельный XFS том fedora/backup, 70 GiB
+    ├── vpn-service/               # автоматические и ручные backup-файлы
+    └── legacy/                     # ранее собранные снимки и backup-копии
+```
+
+Основной путь на сервере для резервных копий — `/home/freedman/projects/backup`.
+70 GiB XFS LV `fedora/backup` (устройство `/dev/mapper/fedora-backup`)
+смонтирован туда через `/etc/fstab`.
+Путь `/var/backups/vpn-service` на host bind-mounted на тот же каталог для
+старых host-сервисов.
+Production-репозиторий и его Docker bind mounts остаются в
+`/home/freedman/vpn-service`.
+
 ## Проверка состояния
 
 ```bash
@@ -27,31 +57,51 @@ systemctl status x-ui vpn-threexui-proxy.service --no-pager
 
 Worker в норме пишет `xray_errors=0`.
 
-## Единый операторский flow
+## Единый порядок работы оператора
 
 Основной путь обслуживания теперь собран в `/admin`:
 
-1. Откройте `https://freedomvpn.taile485ac.ts.net/admin`.
+1. Откройте `https://153.51.36.122/admin` (HTTPS-прокси на российской ноде).
 2. В боковом меню выберите нужный раздел:
    - `Пользователи` — доступ, перевыпуск ключа, ручная смена пароля;
    - `Платежи` — чеки, подтверждение, ошибка, отмена, возврат;
    - `Коды входа` — последние email-коды web-кабинета;
    - `Документация` — основные markdown-файлы проекта;
-   - `Health` — дашборд состояния API, PostgreSQL, публичного URL, SMTP и 3x-ui;
+   - `Health` — панель состояния API, PostgreSQL, публичного URL, SMTP и 3x-ui;
    - `Скрипты` — запуск безопасных проверок и команды host-only операций;
    - `Инфраструктура` — сайт, кабинет, admin и master 3x-ui из конфигурации нод.
 3. Если проблема связана с письмами, сначала выполните проверку почтовой цепочки.
-4. Если проблема шире, запустите online-тесты ключевых API.
-5. Перед опасными изменениями или обновлением сделайте backup.
+4. Если проблема шире, запустите сетевые тесты ключевых API.
+5. Перед опасными изменениями или обновлением создайте резервную копию.
+
+### Проксирование сайта через RU-ноду
+
+`https://153.51.36.122/` обслуживает Nginx на RU-ноде. Он передаёт запросы
+мастеру по закрытой сети Tailscale, сохраняя проверку сертификата имени
+`freedomvpn.taile485ac.ts.net`. В конфигурации
+`deploy/node/freedomvpn_ip_cabinet.conf` используется DNS Tailscale
+`100.100.100.100`: обычный системный DNS может вернуть публичные адреса Funnel,
+через которые RU-нода получает TLS-ошибку и отдаёт `502`.
+
+При `502` сначала сравните `dig @100.100.100.100 freedomvpn.taile485ac.ts.net`
+с `tailscale ip -4` на мастере, затем проверьте
+`curl -fsS https://153.51.36.122/health`. Конфигурацию применяет
+`deploy/node/configure_freedomvpn_ip_cabinet.sh` с резервной копией и проверкой
+`nginx -t`. Ошибки upstream для основного маршрута пишутся только на уровне
+`crit`, поскольку Nginx иначе включает в лог полные URL подписок с токенами.
+
+Перед повторным применением шаблона сверьте закрытые маршруты старых подписок
+в действующем `/etc/nginx/conf.d/zz-freedomvpn-ip-cabinet.conf`. Перенесите
+используемые маршруты в новую конфигурацию на RU; их пути не хранятся в Git.
 
 Админка запускает только заранее разрешённые проверки, которые можно выполнить
-из API-контейнера: health-dashboard, public probes, SMTP-login и проверку 3x-ui
-через API нод. Операции уровня хоста — `docker compose`, `tailscale`,
-PostgreSQL backup/restore — остаются host-only: кнопка возвращает точную
-команду для SSH-сессии на сервере. Docker socket намеренно не проброшен в
-web-админку.
+из API-контейнера: панель состояния, внешние проверки, вход в SMTP и проверку
+3x-ui через API нод. Операции уровня хоста — `docker compose`, `tailscale`,
+резервное копирование и восстановление PostgreSQL — остаются доступными только
+на сервере: кнопка возвращает точную команду для SSH-сессии. Docker socket
+намеренно не проброшен в веб-админку.
 
-## Health-dashboard
+## Панель состояния
 
 Раздел `/admin` → `Health` показывает состояние:
 
@@ -67,8 +117,13 @@ web-админку.
 - механизма обновления master-сертификата: `vpn-tailscale-cert.service` и
   `vpn-tailscale-cert.timer`. Host-таймер
   `vpn-tailscale-cert-health.timer` каждые 5 минут записывает результат в
-  `/var/backups/vpn-service/tailscale-cert-health.json`, который доступен
-  API-контейнеру через существующий bind mount;
+  `/home/freedman/projects/backup/vpn-service/tailscale-cert-health.json`;
+  файл доступен API-контейнеру по внутреннему пути
+  `/var/backups/vpn-service/tailscale-cert-health.json` через bind mount;
+- host-снимка состояния Tailscale/Funnel: `vpn-tailscale-health.service`
+  сохраняет `/home/freedman/projects/backup/vpn-service/tailscale-health.json`;
+  API и OpenClaw читают его через совместимый путь
+  `/var/backups/vpn-service/tailscale-health.json`;
 - SMTP-логина для писем web-кабинета;
 - каждой активной VPN-ноды через её `api_address` master 3x-ui.
 
@@ -118,7 +173,7 @@ scripts/check_mail_chain.sh user@example.com
 Контрольное письмо содержит код `000000`. Не отправляйте его на чужие адреса
 без согласия владельца.
 
-## Online-тесты ключевых API
+## Сетевые тесты ключевых API
 
 ```bash
 cd /home/freedman/vpn-service
@@ -191,7 +246,20 @@ docker compose exec -T api python scripts/check_vpn_traffic.py vpn-80 --json
 email. Если клиент есть в БД, но `panel: not found`, проверьте синхронизацию
 ноды, SSL/API 3x-ui и worker.
 
-## Обновление SSL-сертификатов master и 3x-ui нод
+## RU-нода: профили и раздельная маршрутизация
+
+Текущая RU-нода — `153.51.36.122`. Сверяйте входящие и настройки подписок
+на главной панели, а теги маршрутизации — в действующей конфигурации Xray
+на RU. Порядок работы и проверка трафика описаны в
+[`cascade-profile-routing.md`](cascade-profile-routing.md).
+
+Перед любым изменением маршрутизации сохраните master DB и child-конфигурацию.
+Проверяйте загрузку списков, валидацию Xray, правила по inbound tag и фактический
+выходной IP отдельно для русских, заблокированных и международных доменов.
+Смена outbound для cascade не должна менять прямую маршрутизацию российских
+ресурсов, fallback шведских профилей или панельные/сайтовые listeners.
+
+## Обновление SSL-сертификатов главной и дочерних нод 3x-ui
 
 В `/admin` → `Скрипты` есть:
 
@@ -219,7 +287,7 @@ systemctl status vpn-tailscale-cert.service vpn-tailscale-cert.timer --no-pager
 systemctl status vpn-tailscale-cert-health.service vpn-tailscale-cert-health.timer --no-pager
 systemctl list-timers vpn-tailscale-cert.timer --all --no-pager
 journalctl -u vpn-tailscale-cert.service -n 40 --no-pager
-cat /var/backups/vpn-service/tailscale-cert-health.json
+cat /home/freedman/projects/backup/vpn-service/tailscale-cert-health.json
 sudo scripts/renew_master_cert.sh
 ```
 
@@ -228,14 +296,32 @@ API считает снимок устаревшим через 15 минут. �
 ошибкой или сертификат отсутствует/истёк — `offline`. Срок менее 7 дней даёт
 `degraded`.
 
-Для child-ноды с short-lived Let's Encrypt certificate на IP используется
+Для дочерней ноды с короткоживущим сертификатом Let's Encrypt на IP используется
 node-скрипт `deploy/node/renew_3xui_ip_cert.sh`, который устанавливается на
 саму ноду в `/usr/local/sbin/renew_3xui_ip_cert.sh`. Timer
-`vpn-3xui-ip-cert-renew.timer` запускается каждые 5 дней, чтобы сертификат,
-живущий примерно 6 дней, не успевал истечь.
+`vpn-3xui-ip-cert-renew.timer` проверяет сертификат каждые 2 дня. Скрипт использует
+профиль Let's Encrypt `shortlived` (IP SAN, срок около 160 часов) и перезапускает
+все слушатели, использующие обновляемый сертификат.
 
 Подробная установка, проверка и команды логов описаны в
-[`3x-ui-master.md`](3x-ui-master.md#ssl-на-ip-child-ноды).
+[`3x-ui-master.md`](3x-ui-master.md#ssl-на-ip-дочерней-ноды).
+
+### Проверка выданных профилей реальным трафиком
+
+`scripts/check_xray_profiles_live.py` проверяет VLESS, VMess, Trojan и
+Shadowsocks через локальный Xray SOCKS-клиент.
+`scripts/check_quic_profiles_live.py` проверяет Hysteria2, TUIC и обычный
+WireGuard через `sing-box`. На узле проверки нужны `curl` и соответствующий
+исполняемый файл в `PATH`; пути можно задать переменными `XRAY_BIN` и
+`SING_BOX_BIN`. URL проверки задаётся `VPN_CHECK_URL`, по умолчанию
+`https://api.ipify.org`.
+
+Оба скрипта принимают на stdin JSON-массив объектов `{"name": ..., "config": ...}`
+из актуальной выдачи клиента. Этот JSON содержит приватные ключи: передавайте
+его только по защищённому каналу, не сохраняйте в общедоступные файлы и не
+включайте `set -x`. Скрипты используют временный каталог с правами владельца
+и печатают только имя, статус и адрес выхода. AmneziaWG требует отдельного
+совместимого клиента и этими скриптами не проверяется.
 
 ## Логи
 
@@ -352,25 +438,27 @@ python3 scripts/configctl.py apply --services api worker
 сервисов. В частности, произвольный `THREEXUI_API_TOKEN` не будет принят
 мастер-узлом 3x-ui.
 
-## Backup
+## Резервное копирование
 
 В `/admin` → `Скрипты` есть активные кнопки:
 
 - `Создать PostgreSQL backup сейчас` — запускает `pg_dump -Fc` из
-  API-контейнера и кладёт dump в `/var/backups/vpn-service`;
+  API-контейнера и сохраняет dump на host в
+  `/home/freedman/projects/backup/vpn-service`;
 - `Проверить последний PostgreSQL backup` — запускает `pg_restore --list`;
 - `Показать последние PostgreSQL backup-файлы` — выводит список dump-файлов.
 
-Для этого API-контейнер имеет `postgresql-client` и volume
-`/var/backups/vpn-service:/var/backups/vpn-service`.
+Для этого API-контейнер имеет `postgresql-client`. Host-каталог
+`/home/freedman/projects/backup/vpn-service` подключён внутрь контейнера как
+`/var/backups/vpn-service`.
 
-`backup.sh` создаёт два вида backup за один запуск:
+`backup.sh` создаёт два вида резервных копий за один запуск:
 
-- custom-format dump БД `vpn` из контейнера `postgres`;
+- дамп БД `vpn` в специальном формате из контейнера `postgres`;
 - защищённый архив `.env` и `docker-compose.yml`.
 
 ```bash
-sudo VPN_PROJECT_DIR="$PWD" VPN_BACKUP_DIR=/var/backups/vpn-service \
+sudo VPN_PROJECT_DIR="$PWD" VPN_BACKUP_DIR=/home/freedman/projects/backup/vpn-service \
   scripts/backup.sh
 ```
 
@@ -378,7 +466,7 @@ sudo VPN_PROJECT_DIR="$PWD" VPN_BACKUP_DIR=/var/backups/vpn-service \
 
 ```bash
 sudo scripts/verify_backup.sh \
-  /var/backups/vpn-service/vpn-db-<timestamp>.dump
+  /home/freedman/projects/backup/vpn-service/vpn-db-<timestamp>.dump
 ```
 
 Backup не включает БД 3x-ui. Её резервируйте отдельно.
@@ -386,7 +474,7 @@ Backup не включает БД 3x-ui. Её резервируйте отде�
 Контроль наличия свежих backup-файлов:
 
 ```bash
-ls -lh /var/backups/vpn-service | tail -20
+ls -lh /home/freedman/projects/backup/vpn-service | tail -20
 ```
 
 Перед обновлением, ручными правками БД, сменой нод или массовой правкой
@@ -402,14 +490,14 @@ ls -lh /var/backups/vpn-service | tail -20
 1. Найдите нужный dump:
 
 ```bash
-ls -lh /var/backups/vpn-service/vpn-db-*.dump
+ls -lh /home/freedman/projects/backup/vpn-service/vpn-db-*.dump
 ```
 
 2. Проверьте его во временной БД:
 
 ```bash
 cd /home/freedman/vpn-service
-sudo scripts/verify_backup.sh /var/backups/vpn-service/vpn-db-<timestamp>.dump
+sudo scripts/verify_backup.sh /home/freedman/projects/backup/vpn-service/vpn-db-<timestamp>.dump
 ```
 
 3. Запустите восстановление:
@@ -417,7 +505,7 @@ sudo scripts/verify_backup.sh /var/backups/vpn-service/vpn-db-<timestamp>.dump
 ```bash
 cd /home/freedman/vpn-service
 sudo RESTORE_CONFIRM=I_UNDERSTAND \
-  scripts/restore_postgres.sh /var/backups/vpn-service/vpn-db-<timestamp>.dump
+  scripts/restore_postgres.sh /home/freedman/projects/backup/vpn-service/vpn-db-<timestamp>.dump
 ```
 
 Скрипт:
@@ -472,3 +560,21 @@ docker compose exec bot python -m app.backfill_receipt \
 запуском сверьте `PAYMENT_ID` и `USER_ID`: API отклоняет чек, если платёж
 принадлежит другому пользователю. Повторный запуск перезаписывает сохранённый
 binary-чек этой записи платежа.
+
+
+### Дополнение: проверка публичных маршрутов Funnel
+
+Каждый публичный Funnel relay проверяется с TLS/SNI по `/health` и по маршрутам `/`, `/cabinet`, `/admin`, `/plans`, `/payment-methods`. Для открытых страниц ожидается HTTP 200, для закрытых операторских маршрутов — HTTP 401. Подробный снимок обновляется каждые 3 минуты; отдельные IP-проверки остаются в панели диагностики, а алерт строится по общему результату группы relay. Для внешних IP relay используется `8.8.8.8` с кэшем последнего ответа на 15 минут: системный split-DNS Tailscale возвращает внутренний адрес master, а `1.1.1.1` периодически недоступен из российских сетей. REALITY-ноды проверяются по доступности TCP listener, потому что их маскирующий SNI не предназначен для проверки обычного PKI-сертификата.
+
+`vpn-admin-health-alerts.timer` проверяет health каждые две минуты.
+Смена состояния подтверждается двумя последовательными наблюдениями.
+`freedomvpn-funnel-watch.timer` проверяет публичный `/health` каждые две минуты
+и пытается восстановить Tailscale после трёх отказов подряд. Между попытками
+восстановления проходит минимум 30 минут. При сбое DNS адреса relay берутся
+из кэша до 15 минут.
+
+Уведомления о коммитах отправляет `.githooks/post-commit`. На мастере скрипт
+обращается к локальному контейнеру `vpn-api`. На машине разработчика отправка
+включается переменной `FREEDOMVPN_ALERT_SSH_TARGET` с адресом SSH и пользователем,
+которому доступен этот контейнер. Сообщение ассистента можно передать через
+`scripts/notify_admin_event.py assistant` со stdin.

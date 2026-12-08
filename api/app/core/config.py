@@ -1,4 +1,4 @@
-from pydantic import Field
+from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +8,8 @@ class Settings(BaseSettings):
     admin_username: str = "admin"
     admin_password: str = "change_me"
     service_api_token: str = "change_me"
+    openclaw_assistant_token: str = ""
+    openclaw_owner_telegram_id: int = 0
     payment_provider: str = "mock"
     payment_webhook_secret: str = "change_me"
     payment_auto_confirm: bool = False
@@ -34,6 +36,7 @@ class Settings(BaseSettings):
     bot_token: str = ""
     bot_username: str = "vpn142323srv_bot"
     bot_admin_chat_id: int = 0
+    telegram_proxy_url: SecretStr = SecretStr("")
     admin_notification_email: str = "freedmanofart5@gmail.com"
     provider_code_notifications_enabled: bool = False
     provider_code_notification_email: str = ""
@@ -41,6 +44,16 @@ class Settings(BaseSettings):
     # Пустое значение означает deep link бота в сценарий техподдержки.
     provider_support_url: str = ""
     provider_cabinet_url: str = ""
+    client_trial_enabled: bool = True
+    client_trial_days: int = Field(default=1, ge=1, le=365)
+    client_trial_traffic_limit_bytes: int = Field(default=3 * 1024**3, ge=0)
+    client_provider_name: str = ""
+    client_announcement: str = ""
+    client_announcement_url: str = ""
+    client_channel_url: str = ""
+    client_support_url: str = ""
+    client_website_url: str = ""
+    client_account_url: str = ""
     platega_enabled: bool = False
     platega_base_url: str = "https://app.platega.io"
     platega_merchant_id: str = ""

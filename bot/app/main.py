@@ -23,6 +23,7 @@ from app.domain import (
     rotation_payload,
     select_public_plans,
     subscription_payload,
+    subscription_import_actions,
     supports_threexui,
     vpn_key_copy_message,
 )
@@ -39,6 +40,7 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     KeyboardButton,
     ReplyKeyboardMarkup,
+    ReplyKeyboardRemove,
     BufferedInputFile,
     BotCommand,
     LabeledPrice,
@@ -66,15 +68,18 @@ REVIEWS_CHANNEL_URL = os.getenv("REVIEWS_CHANNEL_URL", "https://t.me/FreedmanVPN
 TELEGRAM_STARS_RATE = Decimal(os.getenv("TELEGRAM_STARS_RATE", "0.6"))
 PRIVACY_POLICY_URL = "https://telegra.ph/Politika-konfidencialnosti-09-02-66"
 TERMS_OF_USE_URL = "https://telegra.ph/Polzovatelskoe-soglashenie-09-02-30"
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://153.51.36.122").strip().rstrip("/")
 WEB_CABINET_URL = os.getenv("WEB_CABINET_URL", "").strip()
 WEB_SITE_URL = os.getenv("WEB_SITE_URL", "").strip()
 if not WEB_SITE_URL and WEB_CABINET_URL:
     WEB_SITE_URL = WEB_CABINET_URL.removesuffix("/cabinet").rstrip("/") + "/"
+if not WEB_CABINET_URL:
+    WEB_CABINET_URL = f"{PUBLIC_BASE_URL}/cabinet"
+if not WEB_SITE_URL:
+    WEB_SITE_URL = f"{PUBLIC_BASE_URL}/"
 POLICY_BASE_URL = WEB_SITE_URL.rstrip("/")
-if not POLICY_BASE_URL and WEB_CABINET_URL:
-    POLICY_BASE_URL = WEB_CABINET_URL.removesuffix("/cabinet").rstrip("/")
 if not POLICY_BASE_URL:
-    POLICY_BASE_URL = "https://freedomvpn.taile485ac.ts.net"
+    POLICY_BASE_URL = PUBLIC_BASE_URL
 WELCOME_LOGO = Path(__file__).resolve().parent / "static" / "freedom-vpn-logo.png"
 PUBLIC_PLAN_CODES = tuple(
     item.strip()
@@ -153,11 +158,6 @@ SUPPORT_REPLY_TARGETS: dict[int, int] = {}
 # =========================================================
 
 def main_menu() -> InlineKeyboardMarkup:
-    channel_button = (
-        InlineKeyboardButton(text="📣 Наш канал", url=TELEGRAM_CHANNEL_URL)
-        if TELEGRAM_CHANNEL_URL
-        else InlineKeyboardButton(text="📣 Наш канал", callback_data="channel_info")
-    )
     support_button = InlineKeyboardButton(text="🆘 Поддержка", callback_data="support_info")
     reviews_button = InlineKeyboardButton(text="⭐ Отзывы", callback_data="reviews")
     rows = [
@@ -165,7 +165,6 @@ def main_menu() -> InlineKeyboardMarkup:
         [InlineKeyboardButton(text="🏷 Промокод", callback_data="promo_start"), InlineKeyboardButton(text="👥 Пригласить друга", callback_data="referral")],
         [InlineKeyboardButton(text="ℹ️ Информация", callback_data="information"), support_button],
         [reviews_button],
-        [channel_button],
     ]
     extra_buttons = [
         InlineKeyboardButton(text=item["text"], url=item["url"])
@@ -345,33 +344,48 @@ def cabinet_open_keyboard() -> InlineKeyboardMarkup:
     )
 
 
-def active_vpn_keyboard() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(inline_keyboard=[
+def active_vpn_keyboard(config: dict | None = None) -> InlineKeyboardMarkup:
+    rows = [
         [InlineKeyboardButton(text="🔑 Показать ключ и QR", callback_data="vpn_key")],
-        [InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")],
-    ])
+    ]
+    rows.extend(
+        [InlineKeyboardButton(text=label, url=url)]
+        for label, url in subscription_import_actions(config)
+    )
+    rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
-def vpn_key_copy_keyboard(client_id: int, incy_import_url: str = "") -> InlineKeyboardMarkup:
+def vpn_key_copy_keyboard(
+    client_id: int,
+    profile_index: int = 0,
+) -> InlineKeyboardMarkup:
     rows = [
         [
             InlineKeyboardButton(
                 text="📋 Скопировать ключ",
-                callback_data=f"vpn_key_copy:{client_id}",
+                callback_data=f"vpn_key_copy:{client_id}:{profile_index}",
             )
         ],
     ]
-    if incy_import_url:
-        rows.append([
-            InlineKeyboardButton(
-                text="📲 Импортировать в INCY",
-                url=incy_import_url,
-            )
-        ])
     rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")])
     return InlineKeyboardMarkup(
         inline_keyboard=rows,
     )
+
+
+def vpn_profile_selection_keyboard(client_id: int, profiles: list[dict]) -> InlineKeyboardMarkup:
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=str(profile.get("name") or profile.get("protocol") or f"Профиль {index + 1}"),
+                callback_data=f"vpn_key_profile:{client_id}:{index}",
+            )
+        ]
+        for index, profile in enumerate(profiles)
+    ]
+    rows.append([InlineKeyboardButton(text="⬅️ Главное меню", callback_data="main_menu")])
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 def human_traffic(value: int | None) -> str:
@@ -384,7 +398,15 @@ def human_traffic(value: int | None) -> str:
 def subscription_text(data: dict) -> str:
     subscription = data.get("subscription")
     client = data.get("vpn_client")
+    proxies = "".join(
+        "\n\n✈️ <b>Telegram Proxy</b>"
+        f"\nДействует до: <code>{html.escape(str(item['expires_at']).replace('T', ' ').replace('+00:00', ''))} UTC</code>"
+        f'\n<a href="{html.escape(item["url"], quote=True)}">Подключить в Telegram</a>'
+        for item in data.get("telegram_proxies", [])
+    )
     if not subscription:
+        if proxies:
+            return "👤 <b>Управление подпиской</b>" + proxies
         return "👤 <b>Управление подпиской</b>\n\nУ вас пока нет активной подписки."
     active = subscription.get("status") == "active"
     days = math.ceil(float(subscription.get("days_remaining") or 0))
@@ -410,6 +432,7 @@ def subscription_text(data: dict) -> str:
         f"Осталось трафика: <b>{traffic_text}</b>\n"
         f"Одновременных подключений: <b>{connection_text}</b>\n"
         f"Действует до: <code>{expires_at} UTC</code>"
+        + proxies
     )
 
 
@@ -571,7 +594,7 @@ def cabinet_credentials_text(email_address: str, payload: dict) -> str:
         "<b>Креды для входа:</b>\n"
         f"Email: <code>{html.escape(email_address)}</code>\n"
         f"Код: <code>{html.escape(str(code))}</code>\n"
-        f"Web-кабинет: {html.escape(cabinet_url)}\n"
+        f"Продлить подписку: {html.escape(cabinet_url)}\n"
         + (f"Код действует до: <b>{html.escape(expires_at)}</b>\n\n" if expires_at else "\n")
         + "Теперь пришлите чек фотографией или файлом."
     )
@@ -765,7 +788,10 @@ async def attach_payment_receipt(payment_id: int, payload: dict) -> dict:
 
 
 async def get_vpn_client_config(client_id: int) -> dict:
-    async with api_client(base_url=API_URL, timeout=10.0) as client:
+    # Profile assembly may query the node panel for alternate cascade links.
+    # Keep this call tolerant of a slow control plane while the user-facing
+    # profile endpoint remains bounded by the API's own timeouts.
+    async with api_client(base_url=API_URL, timeout=30.0) as client:
         response = await client.get(f"/vpn/clients/{client_id}/config")
         response.raise_for_status()
         return response.json()
@@ -872,19 +898,38 @@ async def show_try_payment(target: Message | CallbackQuery) -> None:
     )
 
 
-async def send_key_message(message: Message, client_id: int) -> None:
-    data = await get_vpn_client_config(client_id)
-    value = data["config"]
+async def send_key_message(
+    message: Message,
+    client_id: int,
+    profile_index: int | None = None,
+    data: dict | None = None,
+) -> None:
+    data = data or await get_vpn_client_config(client_id)
+    profiles = data.get("profiles") or [
+        {"name": "Основная конфигурация", "protocol": data.get("protocol"), "config": data["config"]}
+    ]
+    if profile_index is None and len(profiles) > 1:
+        await message.answer(
+            "🔑 <b>Выберите конфигурацию</b>\n\nПосле выбора бот покажет QR-код и кнопку копирования.",
+            parse_mode="HTML",
+            reply_markup=vpn_profile_selection_keyboard(client_id, profiles),
+        )
+        return
+    selected_index = profile_index or 0
+    if selected_index < 0 or selected_index >= len(profiles):
+        raise ValueError("VPN profile index is out of range")
+    profile = profiles[selected_index]
+    value = profile["config"]
     await message.answer_photo(
         photo=qr_file(value),
         caption=(
-            "🔑 <b>Ваш VPN-ключ</b>\n\n"
+            f"🔑 <b>{html.escape(str(profile.get('name') or 'Ваш VPN-ключ'))}</b>\n\n"
             "Отсканируйте QR-код или нажмите «Скопировать ключ»."
         ),
         parse_mode="HTML",
         reply_markup=vpn_key_copy_keyboard(
             client_id,
-            data.get("incy_telegram_import_url") or data.get("incy_import_url", ""),
+            selected_index,
         ),
     )
 
@@ -1034,7 +1079,8 @@ async def vpn_command_handler(message: Message):
         else:
             expires_at = (subscription.get("expires_at") or "—").replace("T", " ").replace("+00:00", "")
             text = subscription_text(data)
-            keyboard = active_vpn_keyboard() if client else main_menu()
+            config = await get_vpn_client_config(client["id"]) if client else None
+            keyboard = active_vpn_keyboard(config) if client else main_menu()
         await message.answer(text, reply_markup=keyboard, parse_mode="HTML")
     except Exception:
         logging.exception("Failed to show VPN status from command")
@@ -1043,12 +1089,12 @@ async def vpn_command_handler(message: Message):
 
 @router.message(Command("buy"))
 async def buy_command_handler(message: Message, state: FSMContext):
-    await state.set_state(PurchaseFlow.waiting_device)
-    await message.answer(
-        "📱 <b>Выберите ваше устройство:</b>",
-        reply_markup=purchase_devices_keyboard(),
-        parse_mode="HTML",
-    )
+    nodes = await available_nodes()
+    if not nodes:
+        await state.clear()
+        await message.answer("Сейчас нет доступных серверов.", reply_markup=popup_menu())
+        return
+    await show_reply_tiers(message, state, nodes[0])
 
 
 @router.message(Command("help"))
@@ -1314,6 +1360,7 @@ async def show_reply_tiers(message: Message, state: FSMContext, node: dict) -> N
     await state.set_state(PurchaseFlow.waiting_tier)
     package_lines = "\n".join(package_line(tier, packages) for tier in tiers)
     await message.answer(
+        f"🌐 Страна подключения будет назначена автоматически.\n\n"
         f"💳 <b>Выберите пакет</b>\n\n{package_lines}",
         parse_mode="HTML",
         reply_markup=purchase_tiers_keyboard(tiers, packages),
@@ -1335,16 +1382,7 @@ async def reply_device_handler(message: Message, state: FSMContext):
         await message.answer("Сейчас нет доступных серверов.", reply_markup=popup_menu())
         return
     await state.update_data(platform_id=item["id"])
-    if len(nodes) == 1:
-        await show_reply_tiers(message, state, nodes[0])
-        return
-    await state.update_data(nodes={country_label(node["region"]): node for node in nodes})
-    await state.set_state(PurchaseFlow.waiting_country)
-    await message.answer(
-        "🌍 <b>Выберите страну подключения:</b>",
-        parse_mode="HTML",
-        reply_markup=purchase_countries_keyboard(nodes),
-    )
+    await show_reply_tiers(message, state, nodes[0])
 
 
 @router.message(PurchaseFlow.waiting_country)
@@ -1412,11 +1450,14 @@ async def reply_plan_handler(message: Message, state: FSMContext):
     await state.clear()
     await message.answer(
         "Выбери способ оплаты:\n\n"
-        f"Устройство: <b>{html.escape(str(data.get('platform_id', '—')))}</b>\n"
         f"Страна: <b>{country_label(node.get('region')) or html.escape(node['name'])}</b>\n"
         f"Тариф: <b>{html.escape(plan['name'])}</b>\n"
         f"Стоимость: <b>{plan['price']} {plan['currency']}</b>",
         parse_mode="HTML",
+        reply_markup=ReplyKeyboardRemove(),
+    )
+    await message.answer(
+        "Выберите способ оплаты:",
         reply_markup=InlineKeyboardMarkup(inline_keyboard=rows),
     )
 
@@ -1961,10 +2002,12 @@ async def vpn_status_handler(callback: CallbackQuery):
 
         text = subscription_text(data)
 
+        config = await get_vpn_client_config(vpn_client["id"]) if vpn_client else None
+
         await show_screen(
             callback,
             text,
-            active_vpn_keyboard() if vpn_client else main_menu(),
+            active_vpn_keyboard(config) if vpn_client else main_menu(),
         )
 
         await callback.answer()
@@ -2009,7 +2052,9 @@ async def vpn_key_handler(callback: CallbackQuery):
 async def vpn_key_copy_handler(callback: CallbackQuery):
     await callback.answer()
     try:
-        client_id = int(callback.data.split(":", 1)[1])
+        parts = callback.data.split(":")
+        client_id = int(parts[1])
+        profile_index = int(parts[2]) if len(parts) > 2 else 0
         status_data = await get_vpn_status(callback.from_user.id)
         active_client = status_data.get("vpn_client")
         if not active_client or int(active_client["id"]) != client_id:
@@ -2018,10 +2063,13 @@ async def vpn_key_copy_handler(callback: CallbackQuery):
             )
             return
         data = await get_vpn_client_config(client_id)
+        profiles = data.get("profiles") or [{"config": data["config"]}]
+        if profile_index < 0 or profile_index >= len(profiles):
+            raise ValueError("VPN profile index is out of range")
         await callback.message.answer(
-            vpn_key_copy_message(data["config"]),
+            vpn_key_copy_message(profiles[profile_index]["config"]),
             parse_mode="HTML",
-            reply_markup=active_vpn_keyboard(),
+            reply_markup=active_vpn_keyboard(data),
         )
     except (KeyError, TypeError, ValueError):
         logging.exception("Invalid VPN key copy callback")
@@ -2029,6 +2077,33 @@ async def vpn_key_copy_handler(callback: CallbackQuery):
     except Exception:
         logging.exception("Failed to prepare VPN key for copying")
         await callback.message.answer("Не удалось получить ключ. Попробуйте ещё раз.")
+
+
+@router.callback_query(F.data.startswith("vpn_key_profile:"))
+async def vpn_key_profile_handler(callback: CallbackQuery):
+    try:
+        _, raw_client_id, raw_profile_index = callback.data.split(":", 2)
+        client_id = int(raw_client_id)
+        profile_index = int(raw_profile_index)
+        status_data = await get_vpn_status(callback.from_user.id)
+        active_client = status_data.get("vpn_client")
+        if not active_client or int(active_client["id"]) != client_id:
+            await callback.answer("Этот VPN-ключ больше не активен", show_alert=True)
+            return
+        data = await get_vpn_client_config(client_id)
+        await send_key_message(
+            callback.message,
+            client_id,
+            profile_index=profile_index,
+            data=data,
+        )
+        await callback.answer()
+    except (KeyError, TypeError, ValueError):
+        logging.exception("Invalid VPN profile callback")
+        await callback.answer("Не удалось определить конфигурацию", show_alert=True)
+    except Exception:
+        logging.exception("Failed to show selected VPN profile")
+        await callback.answer("Не удалось получить конфигурацию", show_alert=True)
 
 
 @router.callback_query(F.data == "vpn_reissue")
@@ -2091,11 +2166,13 @@ async def rotate_country_handler(callback: CallbackQuery):
 
 @router.callback_query(F.data == "buy_vpn")
 async def buy_vpn_handler(callback: CallbackQuery):
-    await show_screen(
-        callback,
-        content_text("platforms_intro"),
-        platforms_keyboard(purchase=True),
-    )
+    nodes = await available_nodes()
+    if not nodes:
+        await callback.answer("Сейчас нет доступных серверов", show_alert=True)
+        return
+    if not await show_inline_purchase_tiers(callback, nodes[0]["id"]):
+        await callback.answer("Сейчас нет доступных тарифов", show_alert=True)
+        return
     await callback.answer()
 
 
@@ -2110,35 +2187,49 @@ async def purchase_device_handler(callback: CallbackQuery):
     if not nodes:
         await callback.answer("Сейчас нет доступных серверов", show_alert=True)
         return
-    keyboard = InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=country_label(node["region"]),
-                    callback_data=f"purchase_country:{node['id']}",
-                )
-            ]
-            for node in nodes
-        ]
-        + [[InlineKeyboardButton(text="⬅️ К устройствам", callback_data="buy_vpn")]]
-    )
-    await show_screen(
-        callback,
+    intro = (
         f"{item['label']} <b>{item['client']}</b>\n\n"
-        f"{item['description']}\n\n🌍 <b>Выберите страну подключения</b>",
-        keyboard,
+        f"{item['description']}\n\n"
     )
+    if not await show_inline_purchase_tiers(
+        callback,
+        nodes[0]["id"],
+        back_callback="devices",
+        intro=intro,
+    ):
+        await callback.answer("Сейчас нет доступных тарифов", show_alert=True)
+        return
     await callback.answer()
 
 
 @router.callback_query(F.data.startswith("purchase_country:"))
 async def purchase_country_handler(callback: CallbackQuery):
     node_id = int(callback.data.split(":", 1)[1])
+    nodes = await get_nodes()
+    node = next((item for item in nodes if item["id"] == node_id), None)
+    country_notice = (
+        f"🌐 Выбрана страна: <b>{html.escape(country_label(node.get('region')) or node['name'])}</b>."
+        if node
+        else "🌐 Страна подключения будет назначена автоматически."
+    )
+    if not await show_inline_purchase_tiers(callback, node_id, country_notice=country_notice):
+        await callback.answer("Сейчас нет доступных тарифов", show_alert=True)
+        return
+    await callback.answer()
+
+
+async def show_inline_purchase_tiers(
+    callback: CallbackQuery,
+    node_id: int,
+    *,
+    back_callback: str = "main_menu",
+    intro: str = "",
+    country_notice: str = "🌐 Страна подключения будет назначена автоматически.",
+) -> bool:
     plans = await get_plans()
     packages = await get_plan_packages()
     if not plans:
-        await callback.answer("Сейчас нет доступных тарифов", show_alert=True)
-        return
+        return False
     tiers = plans_by_tier(plans, packages)
     keyboard = InlineKeyboardMarkup(
         inline_keyboard=[
@@ -2153,15 +2244,16 @@ async def purchase_country_handler(callback: CallbackQuery):
             ]
             for tier in tiers
         ]
-        + [[InlineKeyboardButton(text="⬅️ К странам", callback_data="buy_vpn")]]
+        + [[InlineKeyboardButton(text="⬅️ Назад", callback_data=back_callback)]]
     )
     package_lines = "\n".join(package_line(tier, packages) for tier in tiers)
     await show_screen(
         callback,
+        f"{intro}{country_notice}\n\n"
         f"💳 <b>Выберите пакет</b>\n\n{package_lines}",
         keyboard,
     )
-    await callback.answer()
+    return True
 
 
 @router.callback_query(F.data.startswith("purchase_tier:"))
@@ -2381,6 +2473,9 @@ async def telegram_stars_successful_payment_handler(message: Message):
         if plan is None:
             plan = {"name": f"Тариф #{payment['plan_id']}"}
         status = await get_vpn_status(telegram_user.id)
+        if payment.get("telegram_proxy_subscription_id"):
+            await message.answer(subscription_text(status), reply_markup=main_menu(), parse_mode="HTML")
+            return
         subscription = status.get("subscription")
         if not subscription:
             raise RuntimeError("Subscription was not created")
@@ -2475,7 +2570,7 @@ async def manual_payment_receipt_handler(message: Message, state: FSMContext, bo
     )
     await state.clear()
     await message.answer(
-        f"✅ Чек по платежу #{data['payment_id']} получен. После проверки оператором VPN активируется автоматически.",
+        f"✅ Чек по платежу #{data['payment_id']} получен. После проверки оператором доступ активируется автоматически.",
         reply_markup=popup_menu(),
     )
 
@@ -2570,7 +2665,7 @@ async def pay_qr_handler(
             telegram_id
         )
 
-        if current_status.get("subscription"):
+        if plan.get("product") != "telegram_proxy" and current_status.get("subscription"):
             subscription = current_status["subscription"]
 
             if subscription.get("status") == "active":
@@ -2587,7 +2682,7 @@ async def pay_qr_handler(
         await show_screen(
             callback,
             "⏳ <b>Проверяем платёж...</b>\n\n"
-            "После подтверждения VPN активируется автоматически.",
+            "После подтверждения доступ активируется автоматически.",
             back_menu(),
         )
 
@@ -2597,6 +2692,12 @@ async def pay_qr_handler(
             node_id=node_id,
             idempotency_key=f"telegram:{callback.id}",
         )
+
+        if payment["status"] == "paid" and payment.get("telegram_proxy_subscription_id"):
+            status = await get_vpn_status(telegram_id)
+            await show_screen(callback, subscription_text(status), main_menu())
+            await callback.answer("Telegram Proxy активирован")
+            return
 
         if payment["status"] != "paid" or not payment.get("subscription_id"):
             await show_screen(

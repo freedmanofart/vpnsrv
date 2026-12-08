@@ -7,8 +7,11 @@ from types import SimpleNamespace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
+from uuid import uuid4
 
 import httpx
+from pydantic import SecretStr
 from unittest.mock import AsyncMock, patch
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
@@ -31,6 +34,7 @@ from app.db.models import (
     ActivationCode,
     AuditLog,
     CabinetAccessToken,
+    ClientDevice,
     Payment,
     Plan,
     PlanPackage,
@@ -42,6 +46,23 @@ from app.db.models import (
     VPNNodeConfig,
 )
 from app.db.session import get_db
+
+
+def test_signed_urls_are_redacted_in_request_logs() -> None:
+    for path in (
+        "/v1/client/subscription/secret",
+        "/v1/client/import-apps/secret",
+        "/v1/client/import/secret",
+        "/v1/client/freevpn-import/secret",
+        "/v1/client/v2raytun-import/secret",
+        "/v1/client/amnezia-import/secret",
+        "/v1/client/amnezia-config/secret/2",
+        "/v1/client/router-awg/secret/2",
+        "/v1/client/qr/secret/2",
+        "/cabinet/access/secret",
+    ):
+        assert "secret" not in main_module.redacted_request_path(path)
+    assert main_module.redacted_request_path("/health") == "/health"
 
 
 class ControlPlaneTests(IsolatedAsyncioTestCase):
@@ -199,6 +220,23 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.assertIn("Создать промокод", authenticated.text)
         self.assertIn("Коды подключения провайдера", authenticated.text)
         self.assertIn('name="is_active"', authenticated.text)
+
+    async def test_landing_uses_current_package_name_and_description(self) -> None:
+        async with self.session_factory() as db:
+            package = await db.get(PlanPackage, self.package_id)
+            package.name = "Актуальный пакет"
+            package.description = "2 устройства · 80 ГБ трафика"
+            package.max_connections = 2
+            package.traffic_limit_gb = 80
+            await db.commit()
+
+        response = await self.client.get("/")
+
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertIn("Актуальный пакет", response.text)
+        self.assertIn("2 устройства · 80 ГБ трафика", response.text)
+        self.assertIn('data-order-plan="1"', response.text)
+        self.assertNotIn("250 ГБ трафика", response.text)
 
     async def test_admin_creates_lists_and_deletes_promo_codes(self) -> None:
         created = await self.client.post(
@@ -465,7 +503,7 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.client.cookies.clear()
         response = await self.client.get("/cabinet?payment=success")
 
-        self.assertEqual(401, response.status_code, response.text)
+        self.assertEqual(200, response.status_code, response.text)
         self.assertIn("freedom_payment_return_token", response.text)
         self.assertIn("/cabinet/payment-return", response.text)
         self.assertIn('class="login-shell"', response.text)
@@ -905,9 +943,10 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             response.text,
         )
         self.assertIn('class="pay-button incy-import-button"', response.text)
-        self.assertIn("Импортировать в INCY", response.text)
-        self.assertIn("/v1/client/import/", response.text)
-        self.assertNotIn('href="incy://import/', response.text)
+        self.assertIn('/v1/client/import/', response.text)
+        self.assertIn('/v1/client/freevpn-import/', response.text)
+        self.assertIn("Импортировать<br>в INCY", response.text)
+        self.assertIn("Импортировать<br>в Freedom VPN", response.text)
         self.assertNotIn("📲 Импортировать в INCY", response.text)
         self.assertNotIn("Из-за блокировок РКН", response.text)
         self.assertNotIn('class="support-link"', response.text)
@@ -1393,18 +1432,347 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         )
         self.assertEqual(200, accepted.status_code, accepted.text)
 
+    async def test_mobile_trial_returns_all_profiles_and_live_usage(self) -> None:
+        async with self.session_factory() as db:
+            node = VPNNode(
+                name="static-trojan-node",
+                provider="test",
+                region="nl",
+                hostname="nl.example.test",
+                ip_address="203.0.113.21",
+                status="active",
+                capacity=100,
+            )
+            db.add(node)
+            await db.flush()
+            db.add(
+                VPNNodeConfig(
+                    node_id=node.id,
+                    protocol="trojan",
+                    config={
+                        "client_uri": "trojan://secret@nl.example.test:443?sni=nl.example.test#NL",
+                    },
+                )
+            )
+            await db.commit()
+
+        install_id = str(uuid4())
+        traffic = {"up": 1024, "down": 4096, "total": 610 * 1024**3}
+        with (
+            patch.object(settings, "client_trial_days", 1),
+            patch.object(settings, "client_trial_traffic_limit_bytes", 3 * 1024**3),
+            patch.object(settings, "client_announcement", "Service message"),
+            patch.object(settings, "client_account_url", "https://account.example.test"),
+            patch.object(settings, "client_support_url", "https://support.example.test"),
+            patch("app.api.routes.client.ThreeXUIClient") as panel,
+        ):
+            panel.return_value.add_vless_user = AsyncMock()
+            panel.return_value.remove_vless_user = AsyncMock()
+            panel.return_value.get_client_traffic = AsyncMock(return_value=traffic)
+            activation = await self.client.post(
+                "/v1/client/trial",
+                json={"install_id": install_id, "name": "Trial phone", "platform": "android"},
+            )
+            self.assertEqual(200, activation.status_code, activation.text)
+            self.assertRegex(activation.json()["trial_id"], r"^trial-\d+$")
+            old_token = activation.json()["access_token"]
+            profile = await self.client.get(
+                "/v1/client/profile",
+                headers={"Authorization": f"Bearer {old_token}"},
+            )
+
+        self.assertEqual(200, profile.status_code, profile.text)
+        payload = profile.json()
+        self.assertEqual(activation.json()["trial_id"], payload["trial_id"])
+        async with self.session_factory() as db:
+            device = await db.get(ClientDevice, activation.json()["device_id"])
+            vpn_client = await db.scalar(
+                select(VPNClient).where(VPNClient.user_id == device.user_id)
+                .order_by(VPNClient.id.desc())
+            )
+        self.assertEqual(str(vpn_client.id), payload["vpn_id"])
+        self.assertEqual("Freedom VPN", payload["provider_name"])
+        self.assertEqual("Service message", payload["announcement"])
+        self.assertEqual(2, len(payload["nodes"]))
+        self.assertEqual({"de", "nl"}, {node["region"] for node in payload["nodes"]})
+        self.assertEqual(5120, payload["usage"]["upload_bytes"] + payload["usage"]["download_bytes"])
+        self.assertEqual(610 * 1024**3, payload["usage"]["total_bytes"])
+        self.assertEqual(610 * 1024**3 - 5120, payload["usage"]["remaining_bytes"])
+        self.assertIn("account", {link["id"] for link in payload["links"]})
+        self.assertNotIn("renew", {link["id"] for link in payload["links"]})
+        self.assertEqual(2, len({node["profile_id"] for node in payload["nodes"]}))
+
+        async with self.session_factory() as db:
+            first_client = (
+                await db.execute(
+                    select(VPNClient)
+                    .where(VPNClient.user_id == payload["user_id"])
+                    .order_by(VPNClient.id.asc())
+                )
+            ).scalars().first()
+            import_token = incy_subscription_token(first_client.id, first_client.expires_at)
+        imported = await self.client.post(
+            "/v1/client/import",
+            json={"token": import_token},
+            headers={"Authorization": f"Bearer {old_token}"},
+        )
+        self.assertEqual(200, imported.status_code, imported.text)
+        self.assertEqual(payload["subscription_id"], imported.json()["subscription_id"])
+
+        async with self.session_factory() as db:
+            trial_device = await db.scalar(
+                select(ClientDevice).where(ClientDevice.install_id_hash == token_hash(install_id))
+            )
+            self.assertIsNotNone(trial_device)
+            clients = list(
+                (
+                    await db.execute(
+                        select(VPNClient).where(VPNClient.user_id == trial_device.user_id)
+                    )
+                ).scalars()
+            )
+            self.assertEqual(2, len(clients))
+            self.assertEqual(1024, clients[0].upload_bytes)
+            self.assertEqual(4096, clients[0].download_bytes)
+            trial_device_id = trial_device.id
+
+        with patch("app.api.routes.client.ThreeXUIClient") as panel:
+            panel.return_value.add_vless_user = AsyncMock()
+            repeated = await self.client.post(
+                "/v1/client/trial",
+                json={"install_id": install_id, "name": "Trial phone", "platform": "android"},
+            )
+        self.assertEqual(200, repeated.status_code, repeated.text)
+        self.assertNotEqual(old_token, repeated.json()["access_token"])
+        rejected = await self.client.get(
+            "/v1/client/profile",
+            headers={"Authorization": f"Bearer {old_token}"},
+        )
+        self.assertEqual(401, rejected.status_code)
+
+        overview = await self.client.get("/admin/overview", auth=self.admin_auth)
+        self.assertEqual(200, overview.status_code, overview.text)
+        trial_row = next(item for item in overview.json()["devices"] if item["id"] == trial_device_id)
+        self.assertTrue(trial_row["trial"])
+        self.assertEqual(f"trial-{trial_device_id}", trial_row["trial_id"])
+        self.assertIsNotNone(trial_row["trial_subscription_id"])
+
+        with patch("app.api.routes.admin.ThreeXUIClient") as admin_panel:
+            admin_panel.return_value.update_vless_user = AsyncMock()
+            admin_panel.return_value.add_vless_user = AsyncMock()
+            refreshed = await self.client.post(
+                f"/admin/devices/{trial_device_id}/trial/refresh",
+                auth=self.admin_auth,
+            )
+        self.assertEqual(200, refreshed.status_code, refreshed.text)
+        self.assertEqual(f"trial-{trial_device_id}", refreshed.json()["trial_id"])
+        self.assertEqual(2, len(refreshed.json()["client_ids"]))
+        async with self.session_factory() as db:
+            refreshed_clients = list(
+                (
+                    await db.execute(
+                        select(VPNClient)
+                        .where(VPNClient.subscription_id == refreshed.json()["subscription_id"])
+                        .order_by(VPNClient.id.asc())
+                    )
+                ).scalars()
+            )
+            self.assertEqual(2, len(refreshed_clients))
+            self.assertTrue(all(client.status == "active" for client in refreshed_clients))
+            self.assertTrue(all(client.traffic_limit_gb == 3 for client in refreshed_clients))
+            refreshed_expiry = datetime.fromisoformat(
+                refreshed.json()["expires_at"].replace("Z", "+00:00")
+            )
+            self.assertEqual(
+                refreshed_expiry.replace(tzinfo=None),
+                refreshed_clients[0].expires_at.replace(tzinfo=None),
+            )
+
+        with patch("app.api.routes.admin.ThreeXUIClient") as admin_panel:
+            admin_panel.return_value.remove_vless_user = AsyncMock()
+            revoked = await self.client.delete(
+                f"/admin/devices/{trial_device_id}/trial",
+                auth=self.admin_auth,
+            )
+        self.assertEqual(200, revoked.status_code, revoked.text)
+        self.assertEqual("revoked", revoked.json()["status"])
+        overview = await self.client.get("/admin/overview", auth=self.admin_auth)
+        trial_row = next(item for item in overview.json()["devices"] if item["id"] == trial_device_id)
+        self.assertEqual("revoked", trial_row["status"])
+        self.assertEqual("expired", trial_row["trial_subscription_status"])
+
+    async def test_client_import_apps_page_links_to_supported_clients(self) -> None:
+        async with self.session_factory() as db:
+            client = await db.get(VPNClient, self.client_id)
+            token = incy_subscription_token(client.id, client.expires_at)
+
+        awg31_file = "[Interface]\nPrivateKey = test\nHeaderProtectionKey = test-header\n"
+        awg31_uri = "vpn://" + base64.urlsafe_b64encode(awg31_file.encode()).decode().rstrip("=")
+        profiles = [
+            {"name": "Швеция (Reality)", "config": "vless://id@se.example:443?type=tcp&security=reality"},
+            {"name": "Швеция (WebSocket)", "config": "vless://id@se.example:443?type=ws&security=tls"},
+            {"name": "Швеция (gRPC)", "config": "vless://id@se.example:443?type=grpc&security=reality"},
+            {"name": "Швеция (VMess)", "config": "vmess://" + base64.b64encode(json.dumps({"add": "se.example", "port": 443, "net": "ws"}).encode()).decode()},
+            {"name": "Швеция (Trojan)", "config": "trojan://secret@se.example:443?type=grpc"},
+            {"name": "Швеция (Shadowsocks)", "config": "ss://method:secret@se.example:443"},
+            {"name": "Швеция (xHTTP)", "config": "vless://id@se.example:443?type=xhttp&security=reality"},
+            {"name": "Швеция (AmneziaWG)", "config": "vpn://encoded#old-name", "wireguard_config": "[Interface]\nPrivateKey = test\n"},
+            {"name": "Россия (WireGuard)", "config": "wireguard://private@ru.example:51820?address=10.8.1.2/32&publickey=server"},
+            {"name": "Швеция (Hysteria2)", "config": "hysteria2://secret@se.example:443"},
+            {"name": "Швеция (TUIC)", "config": "tuic://id:secret@se.example:8444"},
+            {"name": "Албания (AmneziaWG 3.1)", "config": awg31_uri, "wireguard_config": awg31_file},
+        ]
+        with (
+            patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)),
+            patch.object(
+                settings, "telegram_proxy_url",
+                SecretStr("tg://proxy?server=proxy.example&port=10445&secret=example-secret"),
+            ),
+        ):
+            response = await self.client.get(f"/v1/client/import-apps/{token}")
+
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertIn('lang="ru"', response.text)
+        self.assertIn("Импорт конфигурации", response.text)
+        self.assertIn("Подключить MTProto в Telegram", response.text)
+        self.assertIn(
+            'href="tg://proxy?server=proxy.example&amp;port=10445&amp;secret=example-secret"',
+            response.text,
+        )
+        for scheme in ("incy://import/", "freevpn://import/", "v2raytun://import/"):
+            self.assertIn(scheme, response.text)
+        self.assertNotIn(f"/v1/client/amnezia-import/{token}", response.text)
+        self.assertIn("Швеция (Reality)", response.text)
+        for name in ("WebSocket", "gRPC", "VMess", "Trojan", "Shadowsocks", "Россия (WireGuard)"):
+            self.assertIn(name, response.text)
+        self.assertIn("Швеция (AmneziaWG)", response.text)
+        self.assertNotIn("Швеция (xHTTP)", response.text)
+        self.assertNotIn("Швеция (Hysteria2)", response.text)
+        self.assertNotIn("Швеция (TUIC)", response.text)
+        self.assertIn('data-config="vpn://encoded"', response.text)
+        self.assertEqual(3, response.text.count('data-config="vpn://'))
+        self.assertNotIn('data-config="wireguard://', response.text)
+        self.assertNotIn('copy.hidden = isFile', response.text)
+        self.assertNotIn("Открыть ключ", response.text)
+        self.assertNotIn('id="open-amnezia"', response.text)
+        self.assertIn(f"/v1/client/amnezia-config/{token}/7", response.text)
+        self.assertIn(f"/v1/client/amnezia-config/{token}/8", response.text)
+        self.assertIn(f'/v1/client/amnezia-config/{token}/11">Албания (AmneziaWG 3.1)', response.text)
+        self.assertLess(response.text.index("Россия (WireGuard)"), response.text.index("Албания (AmneziaWG 3.1)"))
+        self.assertLess(response.text.index("Албания (AmneziaWG 3.1)"), response.text.index("Швеция (Reality)"))
+        self.assertEqual("no-store", response.headers["cache-control"])
+        self.assertEqual("no-referrer", response.headers["referrer-policy"])
+
+        with (
+            patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)),
+            patch.object(settings, "telegram_proxy_url", SecretStr("")),
+        ):
+            android = await self.client.get(
+                f"/v1/client/import-apps/{token}",
+                headers={"user-agent": "Mozilla/5.0 (Linux; Android 14)"},
+            )
+        self.assertIn("scheme=incy;package=llc.itdev.incy", android.text)
+        self.assertIn("scheme=freevpn;package=org.freedomvpn.app", android.text)
+        self.assertNotIn("tg://proxy?", android.text)
+
+    async def test_amnezia_download_and_legacy_link(self) -> None:
+        async with self.session_factory() as db:
+            client = await db.get(VPNClient, self.client_id)
+            token = incy_subscription_token(client.id, client.expires_at)
+
+        awg_al_config = "[Interface]\nPrivateKey = awg-al\nHeaderProtectionKey = header\n[Peer]\nEndpoint = 203.0.113.42:8445\n"
+        awg_al_uri = "vpn://" + base64.urlsafe_b64encode(awg_al_config.encode()).decode().rstrip("=")
+        profiles = [
+            {"name": "AmneziaWG", "config": "vpn://encoded", "wireguard_config": "[Interface]\nPrivateKey = awg\n"},
+            {"name": "WireGuard", "config": "wireguard://private@203.0.113.42:51820?address=10.8.1.2/32&publickey=server"},
+            {"name": "🇦🇱 Албания (AmneziaWG 3.1)", "config": awg_al_uri, "wireguard_config": awg_al_config},
+            {"name": "🇦🇱 Албания (WireGuard)", "config": "wireguard://private@203.0.113.42:51824?address=10.88.33.2/32&publickey=server"},
+        ]
+        with patch("app.api.routes.client.all_subscription_profiles", new=AsyncMock(return_value=profiles)):
+            awg = await self.client.get(f"/v1/client/amnezia-config/{token}/0")
+            wg = await self.client.get(f"/v1/client/amnezia-config/{token}/1")
+            awg_al = await self.client.get(f"/v1/client/amnezia-config/{token}/2")
+            wg_al = await self.client.get(f"/v1/client/amnezia-config/{token}/3")
+            missing = await self.client.get(f"/v1/client/amnezia-config/{token}/4")
+        self.assertEqual(200, awg.status_code)
+        self.assertIn("PrivateKey = awg", awg.text)
+        self.assertIn('filename="amneziawg.conf"', awg.headers["content-disposition"])
+        self.assertEqual(200, wg.status_code)
+        self.assertIn("Endpoint = 203.0.113.42:51820", wg.text)
+        self.assertIn('filename="wireguard.conf"', wg.headers["content-disposition"])
+        self.assertEqual(200, awg_al.status_code)
+        self.assertEqual(awg_al_config, awg_al.text)
+        self.assertIn('filename="amneziawg-3.1-ru-al.conf"', awg_al.headers["content-disposition"])
+        self.assertEqual(200, wg_al.status_code)
+        self.assertIn("Endpoint = 203.0.113.42:51824", wg_al.text)
+        self.assertIn('filename="wireguard-al.conf"', wg_al.headers["content-disposition"])
+        self.assertEqual(404, missing.status_code)
+
+        legacy = await self.client.get(f"/v1/client/amnezia-import/{token}", follow_redirects=False)
+        self.assertEqual(302, legacy.status_code)
+        self.assertEqual(f"/v1/client/import-apps/{token}#amnezia", legacy.headers["location"])
+
+    async def test_client_import_apps_page_rejects_invalid_token(self) -> None:
+        with patch.object(
+            settings, "telegram_proxy_url",
+            SecretStr("tg://proxy?server=proxy.example&port=10445&secret=example-secret"),
+        ):
+            response = await self.client.get("/v1/client/import-apps/not-a-token")
+
+        self.assertEqual(404, response.status_code)
+        self.assertNotIn("example-secret", response.text)
+
     async def test_incy_telegram_import_bridge_shows_android_launcher(self) -> None:
         async with self.session_factory() as db:
             client = await db.get(VPNClient, self.client_id)
             token = incy_subscription_token(client.id, client.expires_at)
 
-        response = await self.client.get(f"/v1/client/import/{token}")
+        response = await self.client.get(
+            f"/v1/client/import/{token}",
+            headers={"user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)"},
+        )
 
         self.assertEqual(200, response.status_code)
         self.assertIn("intent://import/", response.text)
         self.assertIn("scheme=incy;package=llc.itdev.incy", response.text)
+        self.assertIn("S.browser_fallback_url=", response.text)
         self.assertIn("/v1/client/subscription/", response.text)
         self.assertIn("Открыть в INCY", response.text)
+
+        mac_response = await self.client.get(
+            f"/v1/client/import/{token}",
+            headers={"user-agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_6)"},
+        )
+        self.assertIn('href="incy://import/', mac_response.text)
+        self.assertNotIn('href="intent://import/', mac_response.text)
+
+    async def test_freevpn_import_bridge_exposes_custom_scheme(self) -> None:
+        async with self.session_factory() as db:
+            client = await db.get(VPNClient, self.client_id)
+            token = incy_subscription_token(client.id, client.expires_at)
+
+        response = await self.client.get(
+            f"/v1/client/freevpn-import/{token}",
+            headers={"user-agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8)"},
+        )
+
+        self.assertEqual(200, response.status_code, response.text)
+        self.assertIn("intent://import/", response.text)
+        self.assertIn(
+            "scheme=freevpn;package=org.freedomvpn.app;action=android.intent.action.VIEW;"
+            "category=android.intent.category.BROWSABLE",
+            response.text,
+        )
+        self.assertIn("/v1/client/subscription/", response.text)
+        self.assertIn("S.browser_fallback_url=", response.text)
+        self.assertNotIn("window.setTimeout", response.text)
+        self.assertIn("Открыть в Freedom VPN", response.text)
+        self.assertIn('id="open-freedom-vpn"', response.text)
+
+    async def test_freevpn_import_bridge_rejects_invalid_token(self) -> None:
+        response = await self.client.get("/v1/client/freevpn-import/not-a-token")
+
+        self.assertEqual(404, response.status_code)
 
     async def test_incy_subscription_returns_utf8_metadata_and_vless(self) -> None:
         async with self.session_factory() as db:
@@ -1414,10 +1782,11 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         response = await self.client.get(f"/v1/client/subscription/{token}")
 
         self.assertEqual(200, response.status_code, response.text)
-        self.assertIn("#profile-title: Freedom VPN · de", response.text)
+        self.assertIn("#profile-title: Freedom VPN\n", response.text)
         self.assertIn("vless://", response.text)
         self.assertTrue(response.headers["profile-title"].startswith("base64:"))
-        self.assertTrue(response.headers["profile-description"].startswith("base64:"))
+        self.assertNotIn("Из-за блокировок РКН", response.text)
+        self.assertNotIn("profile-description", response.headers)
         self.assertEqual("6", response.headers["profile-update-interval"])
         self.assertEqual(f"{settings.public_base_url.rstrip('/')}/", response.headers["profile-web-page-url"])
         self.assertEqual(
@@ -1428,7 +1797,77 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
             f"{settings.public_base_url.rstrip('/')}/cabinet",
             response.headers["premium-url"],
         )
-        self.assertEqual("https://t.me/vpn142323srv_bot", response.headers["announce-url"])
+        self.assertNotIn("announce", response.headers)
+
+    async def test_incy_subscription_labels_and_deduplicates_cascade_profiles(self) -> None:
+        async with self.session_factory() as db:
+            client = await db.get(VPNClient, self.client_id)
+            node = await db.get(VPNNode, self.node_id)
+            node.region = "RU|Россия"
+            token = incy_subscription_token(client.id, client.expires_at)
+            await db.commit()
+
+        usa_xhttp = (
+            "vless://uuid@203.0.113.42:443?type=xhttp&security=reality"
+            "&sni=us.example.test#US-XHTTP-vpn-1"
+        )
+        usa_grpc = (
+            "vless://uuid@203.0.113.42:443?type=grpc&security=reality"
+            "&sni=us-grpc.example.test#US-gRPC-vpn-1"
+        )
+        finland_reality = (
+            "vless://uuid@203.0.113.42:443?type=tcp&security=reality"
+            "&sni=fi.example.test#FI-REALITY-vpn-1"
+        )
+        finland_xhttp = (
+            "vless://uuid@203.0.113.42:443?type=xhttp&security=reality"
+            "&sni=fi-xhttp.example.test#FI-XHTTP-vpn-1"
+        )
+        kit_result = {
+            "uris": [usa_xhttp, usa_grpc, finland_reality],
+            "headers": {},
+            "content_type": "text/plain",
+        }
+        alternates = [
+            {
+                "config": usa_grpc.replace(
+                    "203.0.113.42", "203.0.113.20"
+                ).replace("US-gRPC-vpn-1", "🇺🇸 США (gRPC)"),
+                "name": "🇺🇸 США (gRPC)",
+                "region": "RU|Россия",
+            },
+            {
+                "config": finland_xhttp.replace(
+                    "203.0.113.42", "203.0.113.20"
+                ),
+                "name": "🇫🇮 Финляндия (xHTTP)",
+                "region": "RU|Россия",
+            },
+        ]
+        with (
+            patch(
+                "app.api.routes.client.kit_subscription_for_client",
+                new=AsyncMock(return_value=kit_result),
+            ),
+            patch(
+                "app.api.routes.client.alternate_client_profiles",
+                new=AsyncMock(return_value=alternates),
+            ),
+        ):
+            response = await self.client.get(f"/v1/client/subscription/{token}")
+
+        self.assertEqual(200, response.status_code, response.text)
+        entries = [line for line in response.text.splitlines() if line.startswith("vless://")]
+        labels = [unquote(urlsplit(line).fragment) for line in entries]
+        self.assertCountEqual(
+            labels,
+            [
+                "🇺🇸 США (xHTTP)",
+                "🇺🇸 США (gRPC)",
+                "🇫🇮 Финляндия (Reality)",
+                "🇫🇮 Финляндия (xHTTP)",
+            ],
+        )
 
     async def test_incy_subscription_reports_traffic_usage(self) -> None:
         traffic_limit = 250 * 1024**3

@@ -11,9 +11,9 @@ from app.core.config import settings
 from app.db.models.payment import Payment
 from app.db.models.plan import Plan
 from app.db.models.user import User
-from app.db.models.vpn_node import VPNNode
 from app.schemas.payment import PaymentCreate
-from app.services.payments import PaymentInvalidTransition, PaymentNotFound
+from app.services.payments import PaymentNotFound, checkout_node
+from app.services.telegram_proxy_subscriptions import TELEGRAM_PROXY_PRODUCT
 
 
 PLATEGA_METHODS = {
@@ -23,7 +23,8 @@ PLATEGA_METHODS = {
 }
 
 PLATEGA_INITIAL_STATUS_MAP = {
-    "CONFIRMED": "paid",
+    # A signed callback is what applies the entitlement.
+    "CONFIRMED": "processing",
     "CANCELED": "cancelled",
     "CHARGEBACKED": "refunded",
     "PENDING": "pending",
@@ -76,15 +77,11 @@ async def create_platega_payment(
 
     user = await db.get(User, data.user_id)
     plan = await db.get(Plan, data.plan_id)
-    node = await db.get(VPNNode, data.node_id)
     if user is None:
         raise PaymentNotFound("User not found")
     if plan is None or not plan.is_active:
         raise PaymentNotFound("Plan not found")
-    if node is None:
-        raise PaymentNotFound("VPN node not found")
-    if node.status != "active":
-        raise PaymentInvalidTransition("VPN node is not active")
+    node = await checkout_node(db, plan, data.node_id)
 
     return_url = return_url or settings.platega_return_url or f"{settings.public_base_url.rstrip('/')}/cabinet?payment=success"
     failed_url = failed_url or settings.platega_failed_url or f"{settings.public_base_url.rstrip('/')}/cabinet?payment=failed"
@@ -95,7 +92,7 @@ async def create_platega_payment(
             "amount": _amount(plan.price),
             "currency": plan.currency,
         },
-        "description": f"Freedom VPN: {plan.name}",
+        "description": f"{'Telegram Proxy' if plan.product == TELEGRAM_PROXY_PRODUCT else 'Freedom VPN'}: {plan.name}",
         "return": return_url,
         "failedUrl": failed_url,
         "payload": data.idempotency_key,
@@ -130,7 +127,7 @@ async def create_platega_payment(
     payment = Payment(
         user_id=data.user_id,
         plan_id=data.plan_id,
-        node_id=data.node_id,
+        node_id=node.id,
         provider="platega",
         provider_payment_id=str(provider_payment_id),
         idempotency_key=data.idempotency_key,
@@ -141,6 +138,7 @@ async def create_platega_payment(
         flow=data.flow,
         fingerprint=data.fingerprint,
         details={
+            **({"proxy_duration_days": plan.duration_days} if plan.product == TELEGRAM_PROXY_PRODUCT else {}),
             "method_code": method_code,
             "source": source,
             "created_source": source,

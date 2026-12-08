@@ -35,6 +35,7 @@ class PlanResponse(BaseModel):
     code: str
     name: str
     duration_days: int
+    product: str = "vpn"
     max_connections: int
     traffic_limit_gb: int
     package_id: int | None

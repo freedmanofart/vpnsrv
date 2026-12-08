@@ -12,19 +12,31 @@ CONTENT_FILE = Path(
 )
 
 
-def _expand(value: Any) -> Any:
+def _template_values() -> dict[str, str]:
+    values = os.environ.copy()
+    public_base = (values.get("PUBLIC_BASE_URL") or "https://153.51.36.122").rstrip("/")
+    cabinet_url = values.get("WEB_CABINET_URL", "").strip()
+    site_url = values.get("WEB_SITE_URL", "").strip()
+    if not site_url and cabinet_url:
+        site_url = cabinet_url.removesuffix("/cabinet").rstrip("/") + "/"
+    values["WEB_CABINET_URL"] = cabinet_url or f"{public_base}/cabinet"
+    values["WEB_SITE_URL"] = site_url or f"{public_base}/"
+    return values
+
+
+def _expand(value: Any, values: dict[str, str]) -> Any:
     if isinstance(value, str):
-        return Template(value).safe_substitute(os.environ)
+        return Template(value).safe_substitute(values)
     if isinstance(value, list):
-        return [_expand(item) for item in value]
+        return [_expand(item, values) for item in value]
     if isinstance(value, dict):
-        return {key: _expand(item) for key, item in value.items()}
+        return {key: _expand(item, values) for key, item in value.items()}
     return value
 
 
 def load_content(path: Path = CONTENT_FILE) -> dict:
     with path.open(encoding="utf-8") as source:
-        return _expand(json.load(source))
+        return _expand(json.load(source), _template_values())
 
 
 CONTENT = load_content()

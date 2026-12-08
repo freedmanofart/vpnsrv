@@ -72,7 +72,7 @@ CABINET_ALLOW_TEMPORARY_REGISTRATION=true
 регистрация может создавать неограниченное число пустых пользователей. После
 настройки SMTP установите `CABINET_ALLOW_TEMPORARY_REGISTRATION=false`.
 
-## Настройка SMTP и внешнего relay
+## Настройка SMTP и внешнего почтового ретранслятора
 
 Добавьте в серверный `.env`:
 
@@ -97,14 +97,14 @@ SMTP_USE_SSL=false
 новый токен. Это предотвращает создание доступа, который пользователь не
 сможет получить. Пароль SMTP хранится только в `.env`, не в Git.
 
-### Вариант 1: API подключается к relay напрямую
+### Вариант 1: API подключается к ретранслятору напрямую
 
 Это самый короткий путь. Укажите выданные почтовым провайдером hostname,
 username и app password в `SMTP_*`, используйте подтверждённый адрес или домен в
 `SMTP_FROM`, затем пересоздайте только API. Не используйте обычный пароль от
 почтового ящика, если провайдер поддерживает отдельные app passwords.
 
-### Вариант 2: API → локальный Postfix → authenticated smarthost
+### Вариант 2: API → локальный Postfix → внешний SMTP-сервер с авторизацией
 
 Этот вариант удобен, когда несколько локальных сервисов должны отправлять через
 один relay. Скрипт `scripts/setup_postfix_relay.sh` настраивает только локальный
@@ -125,8 +125,21 @@ python3 scripts/configctl.py set SMTP_USE_SSL false
 ```
 
 Postfix слушает только loopback и Docker bridge, поэтому не является публичным
-open relay. Затем настройте у Postfix внешний authenticated smarthost. Пример
-для relay с STARTTLS на порту 587:
+open relay. Чтобы Docker bridge был поднят до Postfix после перезагрузки,
+установите unit и drop-in из `deploy/systemd/`:
+
+```bash
+sudo install -m 0644 deploy/systemd/freedomvpn-docker-bridge.service \
+  /etc/systemd/system/freedomvpn-docker-bridge.service
+sudo install -D -m 0644 deploy/systemd/postfix.service.d/10-docker-bridge.conf \
+  /etc/systemd/system/postfix.service.d/10-docker-bridge.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now freedomvpn-docker-bridge.service
+sudo systemctl restart postfix.service
+```
+
+Затем настройте у Postfix внешний authenticated smarthost. Пример для relay с
+STARTTLS на порту 587:
 
 ```bash
 sudo dnf install -y cyrus-sasl-plain
@@ -200,7 +213,7 @@ sudo postqueue -p
 указывают соответственно на очередь, неверные credentials, запрет relay или
 неподтверждённого отправителя.
 
-## Временный доступ через Tailscale-IP
+## Резервный доступ через Tailscale
 
 API продолжает слушать безопасный `127.0.0.1:8000`. Для доступа только из
 tailnet используется Tailscale Serve, а для публикации того же адреса в
@@ -214,17 +227,22 @@ tailscale funnel --bg --yes 8000
 Переменные для текущего мастера:
 
 ```dotenv
-PUBLIC_BASE_URL=https://freedomvpn.taile485ac.ts.net
-WEB_CABINET_URL=https://freedomvpn.taile485ac.ts.net/cabinet
+PUBLIC_BASE_URL=https://153.51.36.122
+WEB_CABINET_URL=https://153.51.36.122/cabinet
 ```
 
 При Serve адрес доступен только устройствам того же tailnet. При Funnel он
 доступен публично; сертификат выпускается и обновляется самим Tailscale без
 certbot и без файлов сертификата в приложении.
-Tailscale-IP мастера — `100.102.21.123`, но TLS-сертификат выпущен на его
-MagicDNS-имя `freedomvpn.taile485ac.ts.net`. Поэтому в Telegram используется имя:
-оно проходит проверку HTTPS и позволяет открыть кабинет как Web App. Обращение
-к `https://100.102.21.123` приведёт к ошибке соответствия сертификата.
+TLS-сертификат Tailscale мастера выпущен для
+`freedomvpn.taile485ac.ts.net`. Для резервного доступа по HTTPS используйте
+это имя. В уведомлениях и кнопках Telegram используется публичный адрес RU.
+
+Публичный адрес сайта и кабинета теперь использует постоянный IP российской
+ноды: `https://153.51.36.122/cabinet`. Nginx на ноде проксирует запросы к
+master через его Funnel URL. Для IP используется короткоживущий сертификат
+Let's Encrypt, который `acme.sh` обновляет автоматически; не удаляйте cron
+задачу `acme.sh --cron` и каталог `/root/cert/kit-ip`.
 
 Проверка и отключение только этого listener:
 

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from uuid import uuid4
 import time
 
@@ -34,7 +35,18 @@ from app.services.node_health import effective_node_health, node_accepts_clients
 from app.services.country import country_from_ip
 from app.services.vless import build_vless_url
 from app.services.incy import build_incy_import_link
+from app.services.freevpn import build_freevpn_import_link
+from app.services.happ import build_happ_import_link, is_happ_compatible_profile
 from app.core.cabinet_links import incy_subscription_token
+from app.api.routes.client import (
+    alternate_client_profiles,
+    alternate_profiles_only,
+    client_profile_uri_for_node,
+    deduplicate_profiles,
+    kit_all_profiles_for_client,
+    localized_profile_name,
+    normalized_profile_uri,
+)
 
 router = APIRouter(
     prefix="/vpn",
@@ -749,11 +761,7 @@ async def get_vpn_client_config(
     # VLESS URL
     # -----------------------------------------------------
 
-    host = (
-        config.get("host")
-        or node.hostname
-        or node.ip_address
-    )
+    host = node.ip_address
 
     port = config.get("port", 443)
 
@@ -762,26 +770,71 @@ async def get_vpn_client_config(
     if client.flow:
         link_config["flow"] = client.flow
 
-    vless_url = client.config_override or (
-        build_vless_url(
+    if client.config_override:
+        vless_url = client_profile_uri_for_node(client.config_override, node)
+    else:
+        vless_url = build_vless_url(
             uuid=client.client_uuid,
             host=host,
             port=port,
             config=link_config,
             remark=f"vpn-{client.id}",
         )
-    )
 
     subscription_token = incy_subscription_token(client.id, client.expires_at)
     subscription_url = (
         f"{settings.public_base_url.rstrip('/')}/v1/client/subscription/"
         f"{subscription_token}"
     )
+    publish_alternates_only = alternate_profiles_only(node_config)
+    profiles = (
+        []
+        if publish_alternates_only
+        else await kit_all_profiles_for_client(
+            client,
+            node,
+            node_config,
+            "Freedom VPN bot",
+        )
+    )
+    if not profiles and not publish_alternates_only:
+        profiles = [
+            {
+                "name": localized_profile_name(node, vless_url, 0),
+                "protocol": urlsplit(vless_url).scheme.lower() or client.protocol,
+                "config": normalized_profile_uri(
+                    vless_url, 0, localized_profile_name(node, vless_url, 0)
+                ),
+            }
+        ]
+    profiles.extend(await alternate_client_profiles(db, client, node_config))
+    profiles = deduplicate_profiles(profiles)
+    if publish_alternates_only and not profiles:
+        raise HTTPException(
+            status_code=503,
+            detail="Cascade profiles are temporarily unavailable",
+        )
+    response_profiles = [
+        {
+            "index": index,
+            "name": profile["name"],
+            "protocol": profile["protocol"],
+            "config": profile["config"],
+        }
+        for index, profile in enumerate(profiles)
+    ]
+    happ_profiles = [
+        profile for profile in profiles if is_happ_compatible_profile(profile)
+    ]
+    happ_subscription_url = (
+        f"{settings.public_base_url.rstrip('/')}/v1/client/happ-subscription/"
+        f"{subscription_token}"
+    )
 
     return VPNClientConfigResponse(
         client_id=client.id,
         protocol=client.protocol,
-        config=vless_url,
+        config=profiles[0]["config"],
         expires_at=client.expires_at,
         incy_subscription_url=subscription_url,
         incy_import_url=build_incy_import_link(subscription_url),
@@ -789,4 +842,31 @@ async def get_vpn_client_config(
             f"{settings.public_base_url.rstrip('/')}/v1/client/import/"
             f"{subscription_token}"
         ),
+        # The signed subscription URL is app-agnostic.  INCY and Freedom VPN
+        # receive different import schemes while sharing the same revocation
+        # and expiry checks in /v1/client/subscription/{token}.
+        freevpn_subscription_url=subscription_url,
+        freevpn_import_url=build_freevpn_import_link(subscription_url),
+        freevpn_telegram_import_url=(
+            f"{settings.public_base_url.rstrip('/')}/v1/client/freevpn-import/"
+            f"{subscription_token}"
+        ),
+        amnezia_import_url=(
+            f"{settings.public_base_url.rstrip('/')}/v1/client/import-apps/"
+            f"{subscription_token}#amnezia"
+        ),
+        v2raytun_import_url=(
+            f"{settings.public_base_url.rstrip('/')}/v1/client/v2raytun-import/"
+            f"{subscription_token}"
+        ),
+        happ_import_url=(
+            build_happ_import_link(happ_subscription_url) if happ_profiles else None
+        ),
+        happ_telegram_import_url=(
+            f"{settings.public_base_url.rstrip('/')}/v1/client/happ-import/"
+            f"{subscription_token}"
+            if happ_profiles
+            else None
+        ),
+        profiles=response_profiles,
     )
