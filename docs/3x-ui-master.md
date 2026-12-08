@@ -58,7 +58,12 @@ Master подключается к дочерним нодам по HTTPS с п�
 
 | Нода | HTTPS-адрес управления | `allowPrivateAddress` |
 |---|---|---|
-| RU (ID 8) | `153.51.36.122:2053` | `false` |
+| RU · regru-relay-ru (ID 14) | `100.71.118.51:25043` | `false` |
+| Беларусь · H1Cloud (ID 15) | DNS из H1Cloud, порт 443 | `false` |
+| Турция · H1Cloud (ID 16) | DNS из H1Cloud, порт 443 | `false` |
+| Израиль · H1Cloud (ID 17) | DNS из H1Cloud, порт 443 | `false` |
+| Испания · H1Cloud (ID 18) | DNS из H1Cloud, порт 443 | `false` |
+| Польша · H1Cloud (ID 19) | DNS из H1Cloud, порт 443 | `false` |
 
 Публичные адреса VPN-профилей настраиваются отдельно в разделе «Хосты».
 Закрытый путь каждой панели и API-токен берутся из её рабочей конфигурации.
@@ -98,7 +103,7 @@ systemd timer проверяет сертификат каждые 2 дня и �
  действия остаётся не больше 3 дней:
 
 ```bash
-sudo THREEXUI_IP_CERT_ADDRESS=153.51.36.122 \
+sudo THREEXUI_IP_CERT_ADDRESS=194.67.66.82 \
   /usr/local/sbin/renew_3xui_ip_cert.sh
 ```
 
@@ -196,13 +201,15 @@ ss -lntp | grep 41026
 ## HTTPS-доступ к панели через RU-ноду
 
 Операторская панель master 3x-ui доступна через HTTPS relay российской ноды:
-`https://153.51.36.122/<private-3x-ui-base-path>/panel/clients`.
+`https://194.67.66.82/<private-3x-ui-base-path>/panel/clients`.
 Вход выполняется логином и паролем 3x-ui. Этот маршрут не меняет сайт,
 веб-кабинет или операторскую админку VPN-сервиса по адресу `/admin`.
 
 RU Nginx принимает HTTPS на общем IP и передаёт запросы панели мастеру через
 Tailscale. На master отдельный `socat` listener привязан к Tailscale IP,
-слушает порт `41027` и принимает соединения только от RU-ноды. Панель 3x-ui
+слушает порт `41028` и принимает соединения только от `100.71.118.51`.
+Сервис описан в `deploy/systemd/vpn-threexui-regru-proxy.service`; старый
+listener через прежнюю RU-ноду отключён. Панель 3x-ui
 по-прежнему слушает `127.0.0.1:41026`; публичный интерфейс панели напрямую не
 открывается.
 
@@ -217,10 +224,10 @@ sudo env THREEXUI_BASE_PATH='<private-3x-ui-base-path>' \
 Tailnet listener на master устанавливается и включается при загрузке:
 
 ```bash
-install -o root -g root -m 0644 deploy/systemd/vpn-threexui-tailnet-proxy.service \
-  /etc/systemd/system/vpn-threexui-tailnet-proxy.service
+install -o root -g root -m 0644 deploy/systemd/vpn-threexui-regru-proxy.service \
+  /etc/systemd/system/vpn-threexui-regru-proxy.service
 systemctl daemon-reload
-systemctl enable --now vpn-threexui-tailnet-proxy.service
+systemctl enable --now vpn-threexui-regru-proxy.service
 ```
 
 Резервный SSH-туннель для диагностики:

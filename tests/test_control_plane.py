@@ -1646,9 +1646,20 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         for name in ("WebSocket", "gRPC", "VMess", "Trojan", "Shadowsocks", "Россия (WireGuard)"):
             self.assertIn(name, response.text)
         self.assertIn("Швеция (AmneziaWG)", response.text)
-        self.assertNotIn("Швеция (xHTTP)", response.text)
-        self.assertNotIn("Швеция (Hysteria2)", response.text)
-        self.assertNotIn("Швеция (TUIC)", response.text)
+        connection_list = (
+            response.text.partition('<details class="connection-list">')[2]
+            .partition("</details>")[0]
+        )
+        self.assertIn("Швеция (xHTTP)", connection_list)
+        self.assertIn("Швеция (Hysteria2)", connection_list)
+        self.assertIn("Швеция (TUIC)", connection_list)
+        amnezia_options = (
+            response.text.partition('<select id="amnezia-profile">')[2]
+            .partition("</select>")[0]
+        )
+        self.assertNotIn("Швеция (xHTTP)", amnezia_options)
+        self.assertNotIn("Швеция (Hysteria2)", amnezia_options)
+        self.assertNotIn("Швеция (TUIC)", amnezia_options)
         self.assertIn('data-config="vpn://encoded"', response.text)
         self.assertEqual(3, response.text.count('data-config="vpn://'))
         self.assertNotIn('data-config="wireguard://', response.text)
@@ -1658,8 +1669,14 @@ class ControlPlaneTests(IsolatedAsyncioTestCase):
         self.assertIn(f"/v1/client/amnezia-config/{token}/7", response.text)
         self.assertIn(f"/v1/client/amnezia-config/{token}/8", response.text)
         self.assertIn(f'/v1/client/amnezia-config/{token}/11">Албания (AmneziaWG 3.1)', response.text)
-        self.assertLess(response.text.index("Россия (WireGuard)"), response.text.index("Албания (AmneziaWG 3.1)"))
-        self.assertLess(response.text.index("Албания (AmneziaWG 3.1)"), response.text.index("Швеция (Reality)"))
+        self.assertLess(
+            amnezia_options.index("Россия (WireGuard)"),
+            amnezia_options.index("Албания (AmneziaWG 3.1)"),
+        )
+        self.assertLess(
+            amnezia_options.index("Албания (AmneziaWG 3.1)"),
+            amnezia_options.index("Швеция (Reality)"),
+        )
         self.assertEqual("no-store", response.headers["cache-control"])
         self.assertEqual("no-referrer", response.headers["referrer-policy"])
 

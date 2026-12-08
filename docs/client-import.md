@@ -37,19 +37,18 @@
 профили, фактически возвращённые текущей подпиской; страна и транспорт берутся
 из имени профиля, а не задаются отдельным списком в приложении.
 
-| Страна выхода | Профили, которые могут появиться в подписке |
+| Страна выхода | Профили, которые сейчас выдаются |
 |---|---|
-| 🇦🇱 Албания | Reality, xHTTP, gRPC, WireGuard, AmneziaWG 3.1, Hysteria2 |
-| 🇵🇰 Пакистан | Reality, xHTTP, gRPC, WireGuard, AmneziaWG 3.1, Hysteria2 |
-| 🇪🇪 Эстония | Reality, xHTTP, gRPC, WireGuard, AmneziaWG 3.1, Hysteria2 |
-| 🇧🇾 Беларусь | Reality, xHTTP, gRPC, WireGuard, AmneziaWG 3.1, Hysteria2 |
-| 🇮🇳 Индия | Reality, xHTTP, gRPC, WireGuard, AmneziaWG 3.1, Hysteria2 |
-| 🇺🇸 США, 🇵🇱 Польша, 🇫🇮 Финляндия, 🇨🇭 Швейцария | VLESS Reality; для США, Польши и Финляндии — также xHTTP и gRPC, если эти профили включены в подписку |
+| 🇧🇾 Беларусь | VLESS Reality, gRPC и xHTTP; WireGuard, AmneziaWG 3.1 и Hysteria2 |
+| 🇹🇷 Турция | VLESS Reality, gRPC и xHTTP; WireGuard, AmneziaWG 3.1 и Hysteria2 |
+| 🇮🇱 Израиль | VLESS Reality, gRPC и xHTTP; WireGuard, AmneziaWG 3.1 и Hysteria2 |
+| 🇪🇸 Испания | VLESS Reality, gRPC и xHTTP; WireGuard, AmneziaWG 3.1 и Hysteria2 |
+| 🇵🇱 Польша | VLESS Reality, gRPC и xHTTP; WireGuard, AmneziaWG 3.1 и Hysteria2 |
 
-Таблица описывает семейства профилей, поддерживаемые выдачей. Конкретный
-список для клиента определяется активными inbound и настройками ноды и виден
-на странице импорта. Российская нода используется как вход каскада, а не как
-отдельная страна выхода.
+Список конкретных inbound и транспортов сверяйте с
+[`cascade-profile-routing.md`](cascade-profile-routing.md). Российская нода
+используется как точка входа; отдельный российский профиль пользователям не
+выдаётся.
 
 Для Happ формируется отдельная автоматически обновляемая подписка
 `GET /v1/client/happ-subscription/{token}`. В неё попадают только VLESS, VMess,
@@ -71,17 +70,8 @@ Trojan, Shadowsocks, SOCKS и Hysteria2 профили; TUIC, WireGuard, Amnezia
 Параметры AWG 3.1 передаются в файл `.conf` в исходном формате.
 
 Каскадные профили принимают трафик на RU и направляют его через выбранную
-ноду. Порты в таблице относятся к UDP на RU.
-
-| Нода выхода | WireGuard | AmneziaWG 3.1 | Hysteria2 |
-|---|---:|---:|---:|
-| 🇦🇱 Албания | 51824 | 8445 | 8446 |
-| 🇵🇰 Пакистан | 51825 | 8450 | 8451 |
-| 🇪🇪 Эстония | 51826 | 8452 | 8453 |
-| 🇧🇾 Беларусь | 51827 | 8454 | 8455 |
-| 🇮🇳 Индия | 51828 | 8456 | 8457 |
-
-Для WireGuard и AmneziaWG 3.1 на общей странице можно скачать
+ноду. Актуальные UDP-порты и названия inbound указаны в
+[`cascade-profile-routing.md`](cascade-profile-routing.md). Для WireGuard и AmneziaWG 3.1 на общей странице можно скачать
 `wireguard-<страна>.conf` и `amneziawg-3.1-ru-<страна>.conf`. Hysteria2
 появляется при обновлении подписки в INCY, Happ и V2rayTUN. Входящие
 прикрепляются к той же записи клиента в 3x-ui, а имена в импорте задаются по

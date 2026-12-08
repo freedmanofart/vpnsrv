@@ -80,7 +80,7 @@ THREEXUI_VERIFY_TLS=true
 
 Подробная настройка master и child описана в
 [`docs/3x-ui-master.md`](docs/3x-ui-master.md).
-Перенос RU на `153.51.36.122`, проверки и откат:
+Предыдущая миграция RU от 20 ноября 2026 года (архивная запись):
 [`docs/ru-node-migration-20261120.md`](docs/ru-node-migration-20261120.md).
 Презентационный обзор MVP с реализованными возможностями:
 [`docs/mvp-presentation.md`](docs/mvp-presentation.md).
@@ -100,7 +100,7 @@ THREEXUI_VERIFY_TLS=true
 
 После запуска публичный лендинг доступен по адресу `http://localhost:8000/`,
 резервный кабинет — на `/cabinet`, административная панель оператора — на
-`https://153.51.36.122/admin` через российскую ноду, а
+`https://194.67.66.82/admin` через российскую ноду, а
 OpenAPI — на `/docs`. В текущей реализации `/docs`, `/redoc` и
 `/openapi.json` публичны; закрывайте их на reverse proxy либо отключайте в
 FastAPI, если схема API не должна публиковаться. Вход в административную панель

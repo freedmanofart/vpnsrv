@@ -23,7 +23,7 @@ import (
 
 const (
 	defaultAddress  = "127.0.0.1:18080"
-	upstreamHost    = "153.51.36.122"
+	upstreamHost    = "freedomvpn.taile485ac.ts.net"
 	upstreamURL     = "https://" + upstreamHost
 	grpcContentType = "application/grpc"
 	funnelHost      = "regru-relay-ru.taile485ac.ts.net"

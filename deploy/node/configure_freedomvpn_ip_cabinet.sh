@@ -65,7 +65,7 @@ if [[ -n "${panel_base_path}" ]]; then
   panel_tmp="${panel_conf}.tmp"
   cat >"${panel_tmp}" <<EOF
 location ^~ ${panel_base_path} {
-    proxy_pass http://100.102.21.123:41027;
+    proxy_pass http://100.102.21.123:41028;
     proxy_http_version 1.1;
     proxy_set_header Upgrade \$http_upgrade;
     proxy_set_header Connection "upgrade";
@@ -114,6 +114,6 @@ if ! systemctl reload nginx; then
   exit 1
 fi
 
-echo "Cabinet proxy enabled for https://153.51.36.122/"
+echo "Cabinet proxy enabled for https://194.67.66.82/"
 echo "3x-ui panel is relayed over HTTPS using its private base path."
 echo "Nginx backup: ${backup_dir}"
