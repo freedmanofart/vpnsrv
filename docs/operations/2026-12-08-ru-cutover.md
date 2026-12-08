@@ -12,10 +12,11 @@
   child nodes — BY/15, TR/16, IL/17, ES/18 и PL/19.
 - Для трёх активных подписок API возвращает по 30 профилей. Все 90 ссылок
   ведут на `194.67.66.82`; старый адрес в них не встречается.
-- Обновлены публичные URL сайта/кабинета и fallback-адреса бота. В production
-  заменены значения шести ключей `.env`: `PUBLIC_BASE_URL`, `WEB_CABINET_URL`,
-  `WEB_SITE_URL`, `PLATEGA_RETURN_URL`, `PLATEGA_FAILED_URL` и
-  `TELEGRAM_PROXY_URL`. Значения секретов в репозитории и отчёте не хранятся.
+- При первичном переносе публичные URL сайта/кабинета и fallback-адреса бота
+  указывали на новый RU IP. Актуальный Telegram hostname описан ниже. В
+  production тогда заменили шесть ключей `.env`: `PUBLIC_BASE_URL`,
+  `WEB_CABINET_URL`, `WEB_SITE_URL`, `PLATEGA_RETURN_URL`, `PLATEGA_FAILED_URL`
+  и `TELEGRAM_PROXY_URL`. Значения секретов в репозитории и отчёте не хранятся.
 
 ## Маршруты и проверки
 
@@ -88,6 +89,15 @@
 пока пользователь введёт master password в локальном терминале, разблокирует
 vault и запустит `bw serve` только на `127.0.0.1:8087`. Значения секретов не
 выводились в чат или Git.
+
+## Сайт и кабинет в Telegram
+
+Проверено, что Funnel для `freedomvpn.taile485ac.ts.net` активен и направляет
+запросы на `http://127.0.0.1:8000`; `/` и `/cabinet` отвечают HTTP `200` при
+строгой проверке TLS. Для кнопок сайта/кабинета Telegram заменены `WEB_SITE_URL`
+и `WEB_CABINET_URL`; `PUBLIC_BASE_URL` переведён на тот же hostname для новых
+ссылок подписки, создаваемых API. После выкладки пересозданы только `api` и
+`bot`; worker, VPN endpoints и Telegram API relay не требуют изменений.
 
 ## Коммиты и выкладка
 

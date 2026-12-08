@@ -14,7 +14,9 @@ CONTENT_FILE = Path(
 
 def _template_values() -> dict[str, str]:
     values = os.environ.copy()
-    public_base = (values.get("PUBLIC_BASE_URL") or "https://194.67.66.82").rstrip("/")
+    public_base = (
+        values.get("PUBLIC_BASE_URL") or "https://freedomvpn.taile485ac.ts.net"
+    ).rstrip("/")
     cabinet_url = values.get("WEB_CABINET_URL", "").strip()
     site_url = values.get("WEB_SITE_URL", "").strip()
     if not site_url and cabinet_url:

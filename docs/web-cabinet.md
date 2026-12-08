@@ -224,23 +224,25 @@ tailscale serve --bg --https=443 http://127.0.0.1:8000
 tailscale funnel --bg --yes 8000
 ```
 
-Переменные для текущего мастера:
+Основные публичные ссылки сайта, кабинета и Telegram:
 
 ```dotenv
-PUBLIC_BASE_URL=https://194.67.66.82
-WEB_CABINET_URL=https://194.67.66.82/cabinet
+PUBLIC_BASE_URL=https://freedomvpn.taile485ac.ts.net
+WEB_CABINET_URL=https://freedomvpn.taile485ac.ts.net/cabinet
+WEB_SITE_URL=https://freedomvpn.taile485ac.ts.net/
 ```
 
-При Serve адрес доступен только устройствам того же tailnet. При Funnel он
-доступен публично; сертификат выпускается и обновляется самим Tailscale без
-certbot и без файлов сертификата в приложении.
+Tailscale Funnel публикует hostname и проксирует запросы на master к
+`http://127.0.0.1:8000`. Проверяйте его состояние командой
+`tailscale funnel status`; сертификат для hostname выпускается и обновляется
+самим Tailscale.
 TLS-сертификат Tailscale мастера выпущен для
-`freedomvpn.taile485ac.ts.net`. Для резервного доступа по HTTPS используйте
-это имя. В уведомлениях и кнопках Telegram используется публичный адрес RU.
+`freedomvpn.taile485ac.ts.net`; используйте это имя для публичного доступа по
+HTTPS.
 
-Публичный адрес сайта и кабинета использует постоянный IP российской
-ноды: `https://194.67.66.82/cabinet`. Nginx на ноде проксирует запросы к
-master через его Funnel URL. Для IP используется короткоживущий сертификат
+Резервный IP-вход сайта и кабинета на RU-ноде доступен по адресу
+`https://194.67.66.82/cabinet`. Nginx на ноде проксирует запросы к master через
+его Funnel URL. Для IP используется короткоживущий сертификат
 Let's Encrypt, который `acme.sh` обновляет автоматически; не удаляйте cron
 задачу `acme.sh --cron` и каталог `/root/cert/kit-ip`.
 
