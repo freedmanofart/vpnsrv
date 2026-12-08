@@ -47,8 +47,9 @@ VPN API http://api:8000
 | `BOT_ADMIN_CHAT_ID` | нет | chat ID оператора, которому бот копирует присланные чеки |
 | `API_URL` | обязательно в production | URL VPN API, в Compose `http://api:8000` |
 | `SERVICE_API_TOKEN` | обязательно | Bearer token внутренних маршрутов VPN API |
-| `WEB_CABINET_URL` | да для левой web-кнопки | HTTPS-адрес кабинета, например `https://vpn.example.com/cabinet` |
-| `WEB_SITE_URL` | да для кнопки под приветствием | адрес главной страницы сайта, например `https://vpn.example.com/` |
+| `WEB_CABINET_URL` | нет | HTTPS-адрес кабинета, например `https://vpn.example.com/cabinet` |
+| `WEB_SITE_URL` | нет | адрес главной страницы сайта, например `https://vpn.example.com/` |
+| `PUBLIC_BASE_URL` | резервное значение | публичный корень сайта; используется для построения ссылок, если `WEB_*` не заданы |
 | `LOG_LEVEL` | нет | уровень логирования, обычно `INFO` |
 | `BOT_PLAN_CODES` | нет | необязательный порядок и allowlist тарифов через запятую; пусто — показывать все активные публичные тарифы |
 | `TELEGRAM_CHANNEL_URL` | нет | ссылка кнопки канала |
@@ -64,9 +65,11 @@ VPN API http://api:8000
 callback data или логи `BOT_TOKEN`, `SERVICE_API_TOKEN`, токены 3x-ui, полный
 VLESS URI и закрытый base path панели.
 
-Для текущего временного Tailscale-доступа используется
-`https://freedomvpn.taile485ac.ts.net/cabinet`. Имя доступно только внутри tailnet,
-имеет корректный сертификат Tailscale и открывается внутри Telegram как Web App.
+Приветствие берёт ссылки из `WEB_CABINET_URL` и `WEB_SITE_URL`; задавайте их в
+окружении контейнера, а не в `content.json`. Ссылка импорта после оплаты
+формируется VPN API для активной подписки и ведёт на общую страницу
+`/v1/client/import-apps/{token}`. Не размещайте полный URL с токеном в тексте,
+статической кнопке или документации.
 
 `VPN_PLAN_ID` и `VPN_NODE_ID` ещё передаются контейнеру исторически, но текущий
 бот выбирает тариф и ноду через API и не использует эти переменные. Не стройте
@@ -295,7 +298,7 @@ Authorization: Bearer <SERVICE_API_TOKEN>
 
 Проверки конфигураций выполняются параллельно через `asyncio.gather`. Новую
 страну нельзя хардкодить в боте: она появляется после регистрации ноды, а флаг
-строится из ISO-кода в `region`, например `SE|Швеция`.
+строится из ISO-кода в `region`, например `AL|Албания`.
 
 ## Базовый ключ в Telegram
 

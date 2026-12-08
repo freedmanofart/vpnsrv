@@ -68,15 +68,18 @@ REVIEWS_CHANNEL_URL = os.getenv("REVIEWS_CHANNEL_URL", "https://t.me/FreedmanVPN
 TELEGRAM_STARS_RATE = Decimal(os.getenv("TELEGRAM_STARS_RATE", "0.6"))
 PRIVACY_POLICY_URL = "https://telegra.ph/Politika-konfidencialnosti-09-02-66"
 TERMS_OF_USE_URL = "https://telegra.ph/Polzovatelskoe-soglashenie-09-02-30"
+PUBLIC_BASE_URL = os.getenv("PUBLIC_BASE_URL", "https://153.51.36.122").strip().rstrip("/")
 WEB_CABINET_URL = os.getenv("WEB_CABINET_URL", "").strip()
 WEB_SITE_URL = os.getenv("WEB_SITE_URL", "").strip()
 if not WEB_SITE_URL and WEB_CABINET_URL:
     WEB_SITE_URL = WEB_CABINET_URL.removesuffix("/cabinet").rstrip("/") + "/"
+if not WEB_CABINET_URL:
+    WEB_CABINET_URL = f"{PUBLIC_BASE_URL}/cabinet"
+if not WEB_SITE_URL:
+    WEB_SITE_URL = f"{PUBLIC_BASE_URL}/"
 POLICY_BASE_URL = WEB_SITE_URL.rstrip("/")
-if not POLICY_BASE_URL and WEB_CABINET_URL:
-    POLICY_BASE_URL = WEB_CABINET_URL.removesuffix("/cabinet").rstrip("/")
 if not POLICY_BASE_URL:
-    POLICY_BASE_URL = "https://freedomvpn.taile485ac.ts.net"
+    POLICY_BASE_URL = PUBLIC_BASE_URL
 WELCOME_LOGO = Path(__file__).resolve().parent / "static" / "freedom-vpn-logo.png"
 PUBLIC_PLAN_CODES = tuple(
     item.strip()

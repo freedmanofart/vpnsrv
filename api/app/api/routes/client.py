@@ -346,7 +346,16 @@ def localized_profile_name(node: VPNNode, uri: str, index: int) -> str:
     raw_region = (node.region or node.name or "VPN").strip()
     parts = [part.strip() for part in raw_region.split("|", 1)]
     region_code = parts[0].upper() if len(parts[0]) == 2 and parts[0].isalpha() else ""
-    countries = {"RU": "Россия", "SE": "Швеция"}
+    countries = {
+        "AL": "Албания",
+        "BY": "Беларусь",
+        "CH": "Швейцария",
+        "EE": "Эстония",
+        "IN": "Индия",
+        "PK": "Пакистан",
+        "RU": "Россия",
+        "SE": "Швеция",
+    }
     country = (
         parts[1]
         if len(parts) > 1 and parts[1]
@@ -360,7 +369,13 @@ def localized_profile_name(node: VPNNode, uri: str, index: int) -> str:
     link_name = profile_display_name(uri, index)
     link_code, separator, _suffix = link_name.partition("-")
     country_names = {
+        "AL": "Албания",
+        "BY": "Беларусь",
+        "CH": "Швейцария",
+        "EE": "Эстония",
         "FI": "Финляндия",
+        "IN": "Индия",
+        "PK": "Пакистан",
         "PL": "Польша",
         "RU": "Россия",
         "SE": "Швеция",
@@ -1732,6 +1747,21 @@ async def client_import_apps_page(
         ("Amnezia VPN", "Выбрать профиль ниже", "#amnezia"),
     )
     profiles = await all_subscription_profiles(db, client, node, node_config)
+    profile_items = "".join(
+        "<li>"
+        + html.escape(
+            str(profile.get("name") or profile_display_name(str(profile.get("config") or ""), index))
+        )
+        + "</li>"
+        for index, profile in enumerate(profiles)
+    )
+    profile_list = (
+        '<details class="connection-list">'
+        f"<summary>Подключения в подписке ({len(profiles)})</summary>"
+        f"<ul>{profile_items}</ul></details>"
+        if profiles
+        else '<p class="connection-list-empty">Профили пока не загружены.</p>'
+    )
     if any(is_happ_compatible_profile(profile) for profile in profiles):
         apps = apps[:2] + (("Happ", "Импортировать подписку", links["happ"]),) + apps[2:]
     proxy = configured_telegram_proxy()
@@ -1838,6 +1868,10 @@ async def client_import_apps_page(
     .app-option small {{ margin-top: 3px; color: #586774; font-size: 13px; }}
     .arrow {{ color: #087c72; font-size: 22px; }}
     section {{ margin-top: 26px; border-top: 1px solid #d6dfe5; padding-top: 20px; }}
+    .connection-list {{ margin-top: 20px; padding: 13px 15px; border: 1px solid #d6dfe5; border-radius: 8px; background: #fff; }}
+    .connection-list summary {{ cursor: pointer; font-weight: 650; }}
+    .connection-list ul {{ margin: 10px 0 0; padding-left: 22px; color: #53616e; line-height: 1.7; }}
+    .connection-list-empty {{ margin-top: 20px; }}
     h2 {{ margin: 0 0 12px; font-size: 20px; }}
     label {{ display: block; margin-bottom: 6px; font-weight: 600; }}
     select {{ width: 100%; min-height: 46px; padding: 9px; border: 1px solid #aebdc8; border-radius: 6px; background: white; font: inherit; }}
@@ -1851,8 +1885,9 @@ async def client_import_apps_page(
 <body>
   <main>
     <h1>Импорт конфигурации</h1>
-    <p>Выберите приложение.</p>
+    <p>Выберите приложение. Список ниже показывает подключения, доступные в вашей подписке.</p>
     <nav class="app-list" aria-label="Приложения для импорта">{buttons}</nav>
+    {profile_list}
     <section id="amnezia"><h2>Amnezia VPN</h2>{amnezia_content}</section>
   </main>
   <script>{script}</script>
